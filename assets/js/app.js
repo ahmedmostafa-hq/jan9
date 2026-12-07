@@ -103,13 +103,16 @@ function buildStory(man) {
 
   // ٣) صور
   (man.photos || []).forEach((p, i) => {
+    const items = photoItems(p);
+    const duo = items.length > 1;
     const s = make('section', 'screen');
     const bubble = p.bubble ? `<div class="bubble">${escapeHTML(p.bubble)}</div>` : '';
     const date = p.date ? `<div class="datepill"><span class="dot"></span>${escapeHTML(p.date)}</div>` : '';
-    s.innerHTML = `<div class="photo-screen">
+    const cards = items.map((_, k) => `<div class="photo-card"><div class="ph" id="ph${i}_${k}"></div></div>`).join('');
+    s.innerHTML = `<div class="photo-screen${duo ? ' duo' : ''}">
         ${bubble}
         ${date}
-        <div class="photo-card"><div class="ph" id="ph${i}"></div></div>
+        ${cards}
         ${p.caption ? `<p class="caption below">${escapeHTML(p.caption)}</p>` : ''}
       </div>`;
     addScreen(s);
@@ -129,18 +132,26 @@ function buildStory(man) {
   };
 
   // تحميل الصور (بعد فك التشفير)
-  (man.photos || []).forEach(async (p, i) => {
-    try {
-      const url = await assetURL(p);
-      state.photoURLs[i] = url;
-      const holder = $('#ph' + i);
-      if (holder) {
-        const img = make('img');
-        img.src = url; img.alt = p.caption || ''; img.decoding = 'async';
-        holder.replaceWith(img);
-      }
-    } catch (e) { /* الصورة مش موجودة */ }
+  (man.photos || []).forEach((p, i) => {
+    photoItems(p).forEach(async (it, k) => {
+      try {
+        const url = await assetURL(it);
+        state.photoURLs.push(url);
+        const holder = $('#ph' + i + '_' + k);
+        if (holder) {
+          const img = make('img');
+          img.src = url; img.alt = p.caption || ''; img.decoding = 'async';
+          holder.replaceWith(img);
+        }
+      } catch (e) { /* الصورة مش موجودة */ }
+    });
   });
+}
+
+function photoItems(p) {
+  if (Array.isArray(p.items) && p.items.length) return p.items;
+  if (p.file) return [{ file: p.file, iv: p.iv, type: p.type }];
+  return [];
 }
 
 function escapeHTML(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

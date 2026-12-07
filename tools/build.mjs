@@ -46,15 +46,21 @@ const manifest = {
 
 let n = 0;
 for (const p of (plan.photos || [])) {
-  const src = join(srcDir, p.src);
-  if (!existsSync(src)) { console.warn('skip missing photo', p.src); continue; }
-  const buf = readFileSync(src);
-  const out = await enc(key, buf);
-  const name = 'a' + (++n) + '.bin';
-  writeFileSync(join(outDir, 'data', name), out.ct);
+  const srcs = (p.srcs && p.srcs.length) ? p.srcs : (p.src ? [p.src] : []);
+  const items = [];
+  for (const rel of srcs) {
+    const src = join(srcDir, rel);
+    if (!existsSync(src)) { console.warn('skip missing photo', rel); continue; }
+    const buf = readFileSync(src);
+    const out = await enc(key, buf);
+    const name = 'a' + (++n) + '.bin';
+    writeFileSync(join(outDir, 'data', name), out.ct);
+    items.push({ file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'image/jpeg' });
+  }
+  if (!items.length) continue;
   manifest.photos.push({
-    file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'image/jpeg',
-    caption: p.caption || '', date: p.date || '', bubble: p.bubble || '', owner: p.owner || '', wide: !!p.wide
+    items,
+    caption: p.caption || '', date: p.date || '', bubble: p.bubble || '', owner: p.owner || ''
   });
 }
 

@@ -150,7 +150,8 @@ body {
   transform: translateY(10px); opacity: 0; transition: transform .7s cubic-bezier(.2,.7,.2,1), opacity .7s ease;
 }
 .screen.active .photo-card { transform: none; opacity: 1; }
-.photo-card img { display: block; width: 100%; max-height: 58dvh; object-fit: cover; }
+.photo-card img { display: block; width: 100%; max-height: 58dvh; object-fit: cover; object-position: 50% 12%; }
+.photo-screen.duo .photo-card img { max-height: 32dvh; }
 .caption { margin: 2px 0 0; font-size: 13.5px; color: var(--ink-soft); text-align: center; }
 .caption.below { margin-top: 6px; }
 
