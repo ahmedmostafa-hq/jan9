@@ -351,11 +351,13 @@ async function setupAudio(man) {
     }
     return loading;
   };
-  ensure().catch(() => {});
+  audio.loop = true;
+  ensure().then(() => { if (state.gestured) startReal(); }).catch(() => {});
   // أي رفض للتشغيل لازم يبان على الشاشة، مش يتبلع
   const fail = (e) => {
     const nm = (e && (e.name || e.code)) || '';
-    title.textContent = 'الأغنية مش بتشتغل' + (nm ? ' (' + nm + ')' : '');
+    const st = ' rs:' + audio.readyState + ' ns:' + audio.networkState;
+    title.textContent = 'الأغنية مش بتشتغل' + (nm ? ' (' + nm + st + ')' : '');
     showHint(true);
     if (hint) hint.textContent = 'دوسي على ▶ تاني' + (nm ? ' · ' + nm : '');
     console.warn('song play failed', nm, e && e.message);
@@ -363,7 +365,7 @@ async function setupAudio(man) {
   audio.addEventListener('error', () => fail(audio.error || { name: 'audio error' }));
   const startReal = () => {
     if (!songUrl) return false;
-    if (audio.src !== songUrl) { audio.src = songUrl; audio.load(); }
+    if (audio.src !== songUrl) audio.src = songUrl;
     const pr = audio.play();
     if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); })
       .catch((e) => { setPlaying(false); fail(e); });
@@ -546,6 +548,10 @@ async function boot() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.hidden = true;
+    // دي جيستشر حقيقية: بنسلّح عنصر الأغنية هنا، والموسيقى تبدأ لوحدها بعد الفتح
+    state.gestured = true;
+    const songEl = $('#song');
+    if (songEl) { try { const pr = songEl.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e3) {} }
     const canon = canonicalPassword(pw.value);
     if (!canon) { fail(); return; }
     btn.disabled = true; btn.textContent = 'بيفتح...';
