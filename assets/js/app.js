@@ -112,7 +112,7 @@ function buildStory(man) {
   });
 
   // ٢ب) رسالة صوتية
-  if (man.voice) addScreen(voiceScreen(man.voice));
+  (man.voices || []).forEach((v) => addScreen(voiceScreen(v)));
 
   // ٣) صور: كارت فيه جملة، ولما الصورة تجهز وتتقرا الجملة تبان
   (man.photos || []).forEach((p) => {
@@ -414,53 +414,68 @@ function voiceScreen(v) {
   }).join('');
   const s = make('section', 'screen');
   s.innerHTML = `<div class="card-soft voice-card">
+      <audio preload="auto"></audio>
       <div class="voice-top">
-        <button class="voice-play" id="voiceBtn" type="button" aria-label="تشغيل الرسالة الصوتية">
+        <button class="voice-play" type="button" aria-label="تشغيل الرسالة الصوتية">
           <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
           <svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.2"/></svg>
         </button>
-        <div class="voice-wave" id="voiceWave">${bars}</div>
-        <span class="voice-time" id="voiceTime">0:00</span>
+        <div class="voice-wave">${bars}</div>
+        <span class="voice-time">0:00</span>
       </div>
       <p class="voice-caption">${escapeHTML(v.caption || '')}</p>
     </div>`;
   return s;
 }
 
-async function setupVoice(man) {
-  if (!man.voice) return;
-  const audio = $('#voiceAudio'), card = $('.voice-card');
-  const btn = $('#voiceBtn'), wave = $('#voiceWave'), time = $('#voiceTime');
-  if (!audio || !btn || !wave) return;
-  try {
-    audio.src = await assetURLSafe(man.voice, 'audio/mpeg');
-    audio.load();
-  } catch (e) {
-    btn.disabled = true;
-    return;
-  }
-  const bars = [...wave.children];
-  const paint = (pct) => {
-    const n = Math.round(bars.length * Math.max(0, Math.min(1, pct)));
-    bars.forEach((b, i) => b.classList.toggle('on', i < n));
-  };
-  const play = () => audio.play().then(() => card.classList.add('playing')).catch(() => {});
-  const pause = () => { audio.pause(); card.classList.remove('playing'); };
-  pauseVoice = pause;
-  btn.onclick = () => {
-    if (audio.paused) { songPause(); play(); }
-    else pause();
-  };
-  audio.addEventListener('timeupdate', () => {
-    const pct = audio.duration ? audio.currentTime / audio.duration : 0;
-    paint(pct);
-    time.textContent = fmt(audio.currentTime);
-  });
-  audio.addEventListener('ended', () => {
-    card.classList.remove('playing');
-    paint(0);
-    audio.currentTime = 0;
-    time.textContent = fmt(audio.duration || 0);
+const voicePlayers = [];   // كل الرسايل الصوتية: واحد بس اللي بيشتغل
+
+async function setupVoices(man) {
+  const list = man.voices || [];
+  if (!list.length) return;
+  const cards = [...document.querySelectorAll('.voice-card')];
+  pauseVoice = () => voicePlayers.forEach((p) => p.pause());
+  cards.forEach((card, i) => {
+    const v = list[i];
+    if (!v) return;
+    const audio = card.querySelector('audio');
+    const btn = card.querySelector('.voice-play');
+    const wave = card.querySelector('.voice-wave');
+    const time = card.querySelector('.voice-time');
+    if (!audio || !btn || !wave) return;
+    const bars = [...wave.children];
+    const paint = (pct) => {
+      const n = Math.round(bars.length * Math.max(0, Math.min(1, pct)));
+      bars.forEach((b, k) => b.classList.toggle('on', k < n));
+    };
+    const pause = () => { audio.pause(); card.classList.remove('playing'); };
+    const play = () => {
+      songPause();                                   // الأغنية تقف
+      voicePlayers.forEach((p) => { if (p.audio !== audio) p.pause(); });  // والتاني يقف
+      audio.play().then(() => card.classList.add('playing')).catch((e) => {
+        console.warn('voice play failed', e && e.name);
+        btn.disabled = false;
+        time.textContent = 'مش بتشتغل';
+      });
+    };
+    const api = { audio, pause };
+    voicePlayers.push(api);
+    btn.onclick = () => { if (audio.paused) play(); else pause(); };
+    audio.addEventListener('timeupdate', () => {
+      const pct = audio.duration ? audio.currentTime / audio.duration : 0;
+      paint(pct);
+      time.textContent = fmt(audio.currentTime);
+    });
+    audio.addEventListener('ended', () => {
+      card.classList.remove('playing');
+      paint(0);
+      audio.currentTime = 0;
+      time.textContent = fmt(audio.duration || 0);
+    });
+    (async () => {
+      try { audio.src = await assetURLSafe(v, 'audio/mpeg'); }
+      catch (e) { btn.disabled = true; time.textContent = 'مش موجودة'; }
+    })();
   });
 }
 
@@ -512,7 +527,7 @@ async function unlock(password) {
   show(0);
   startCounter(out.man.since);
   setupAudio(out.man);
-  setupVoice(out.man);
+  setupVoices(out.man);
   lock.classList.add('out');
   setTimeout(() => { lock.classList.remove('active'); lock.style.display = 'none'; }, 560);
   return true;

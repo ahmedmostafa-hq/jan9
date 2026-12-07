@@ -47,6 +47,7 @@ const manifest = {
   titleDate: plan.titleDate || '',
   nameLatin: plan.nameLatin || '',
   voice: null,
+  voices: [],
   closing: plan.closing || [],
   closingSign: plan.closingSign || '',
   memoriesLabel: plan.memoriesLabel || 'memories',
@@ -91,13 +92,15 @@ if (plan.audio && plan.audio.src && existsSync(join(srcDir, plan.audio.src))) {
   console.log('audio embed:', manifest.audio.provider, manifest.audio.id);
 }
 
-if (plan.voice && plan.voice.src && existsSync(join(srcDir, plan.voice.src))) {
-  const src = join(srcDir, plan.voice.src);
+manifest.voices = [];
+for (const v of (plan.voices || [])) {
+  if (!v || !v.src || !existsSync(join(srcDir, v.src))) { console.warn('skip missing voice', v && v.src); continue; }
+  const src = join(srcDir, v.src);
   const buf = readFileSync(src);
   const out = await enc(key, buf);
   const name = hname(out.ct);
   writeFileSync(join(outDir, 'data', name), out.ct);
-  manifest.voice = { file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', caption: plan.voice.caption || '' };
+  manifest.voices.push({ file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', caption: v.caption || '' });
   console.log('voice:', basename(src), (buf.length / 1024).toFixed(0) + 'KB');
 }
 
