@@ -79,7 +79,18 @@ for (const p of (plan.photos || [])) {
   });
 }
 
-if (plan.audio && plan.audio.src && existsSync(join(srcDir, plan.audio.src))) {
+if (plan.audio && Array.isArray(plan.audio.clips) && plan.audio.clips.length) {
+  manifest.audio = { mode: 'clips', title: plan.audio.title || '', clips: [] };
+  for (const rel of plan.audio.clips) {
+    if (!existsSync(join(srcDir, rel))) { console.warn('skip missing clip', rel); continue; }
+    const buf = readFileSync(join(srcDir, rel));
+    const out = await enc(key, buf);
+    const name = hname(out.ct);
+    writeFileSync(join(outDir, 'data', name), out.ct);
+    manifest.audio.clips.push({ file: name, iv: out.iv, type: MIME[extname(rel).toLowerCase()] || 'audio/mpeg' });
+    console.log('clip:', basename(rel), (buf.length / 1024).toFixed(0) + 'KB');
+  }
+} else if (plan.audio && plan.audio.src && existsSync(join(srcDir, plan.audio.src))) {
   const src = join(srcDir, plan.audio.src);
   const buf = readFileSync(src);
   const out = await enc(key, buf);

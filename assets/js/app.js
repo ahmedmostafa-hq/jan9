@@ -335,61 +335,78 @@ async function setupAudio(man) {
     }
   }
 
-  // ملف صوت مشفّر جوه الموقع
-  const audio = $('#song');
-  // بنسلّح العنصر بصوت ساكت صغير جدًا من الأول: أول دوسة بتشغّله جوه الدوسة نفسها،
-  // وبعد كده WebKit بيسمح بتشغيل الملف الحقيقي حتى لو جه بعد انتظار
+  // مقطعين من الأغنية: الأول يبدأ لوحده، والتاني بيتفك ويستنى في السكوت،
+  // ولما الأول يخلص التاني يبدأ فورًا، وبعدها يرجع للأول — والشريط بيقاس على الاتنين مع بعض
+  const clips = man.audio.mode === 'clips' ? (man.audio.clips || []) : [man.audio];
+  const els = [document.querySelector('#song'), make('audio')];
+  els[1].preload = 'auto';
+  els[0].preload = 'auto';
+  els[0].loop = false; els[1].loop = false;
+  document.body.appendChild(els[1]);
+  // بنسلّح العنصر بصوت ساكت صغير من الأول: أول دوسة بتشغّله جوه الدوسة نفسها
   const SILENT = 'data:audio/wav;base64,UklGRqQCAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YYACAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
-  audio.src = SILENT;
-  audio.load();
-  let songUrl = null, loading = null, pendingPlay = false;
+  els[0].src = SILENT;
+  els[0].load();
+  const urls = [], durs = [0, 0];
+  let idx = 0, loading = null, pendingPlay = false;
+  const DUR = 30;
+  const total = () => (durs[0] || DUR) + (durs[1] || DUR);
+  const elapsed = () => (idx === 0 ? 0 : (durs[0] || DUR)) + (els[idx].currentTime || 0);
   const ensure = () => {
     if (!loading) {
-      loading = assetURLSafe(man.audio, 'audio/mpeg')
-        .then((url) => { songUrl = url; audio.volume = 0.85; return url; })
-        .catch((e) => { title.textContent = 'الأغنية مش موجودة'; playBtn.disabled = true; throw e; });
+      loading = Promise.all(clips.map((c, i) => assetURLSafe(c, 'audio/mpeg').then((u) => {
+        urls[i] = u;
+        els[i].src = u;
+        els[i].addEventListener('loadedmetadata', () => { durs[i] = els[i].duration || DUR; });
+        return u;
+      }))).catch((e) => { title.textContent = 'الأغنية مش موجودة'; playBtn.disabled = true; throw e; });
     }
     return loading;
   };
-  audio.loop = true;
-  ensure().then(() => { if (state.gestured) startReal(); }).catch(() => {});
   // أي رفض للتشغيل لازم يبان على الشاشة، مش يتبلع
   const fail = (e) => {
     const nm = (e && (e.name || e.code)) || '';
-    const st = ' rs:' + audio.readyState + ' ns:' + audio.networkState;
+    const st = ' rs:' + els[idx].readyState + ' ns:' + els[idx].networkState;
     title.textContent = 'الأغنية مش بتشتغل' + (nm ? ' (' + nm + st + ')' : '');
     showHint(true);
     if (hint) hint.textContent = 'دوسي على ▶ تاني' + (nm ? ' · ' + nm : '');
     console.warn('song play failed', nm, e && e.message);
   };
-  audio.addEventListener('error', () => fail(audio.error || { name: 'audio error' }));
+  els.forEach((el) => el.addEventListener('error', () => fail(el.error || { name: 'audio error' })));
   const startReal = () => {
-    if (!songUrl) return false;
-    if (audio.src !== songUrl) audio.src = songUrl;
-    const pr = audio.play();
+    if (!urls[idx]) return false;
+    if (els[idx].src !== urls[idx]) els[idx].src = urls[idx];
+    const pr = els[idx].play();
     if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); })
       .catch((e) => { setPlaying(false); fail(e); });
     return true;
   };
   const play = () => {
     if (startReal()) return true;
-    // مش جاهزة لسه: بنشغّل الساكت جوه الدوسة (ده اللي بيفتح العنصر في iOS)
-    try { const pr = audio.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
+    try { const pr = els[0].play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
     pendingPlay = true;
     ensure().then(() => { if (pendingPlay) { pendingPlay = false; startReal(); } }).catch(() => {});
     return false;
   };
-  const pause = () => { audio.pause(); setPlaying(false); };
+  const pause = () => { els.forEach((el) => el.pause()); setPlaying(false); };
   songPause = pause;
   playBtn.onclick = () => {
-    if (audio.paused) { pauseVoice(); play(); }
+    if (els[idx].paused) { pauseVoice(); play(); }
     else pause();
   };
-  audio.addEventListener('timeupdate', () => {
-    prog.style.width = (audio.duration ? (audio.currentTime / audio.duration) * 100 : 0).toFixed(2) + '%';
-    time.textContent = fmt(audio.currentTime);
-  });
-  audio.addEventListener('ended', () => setPlaying(false));
+  // آخر مقطع → نقلب على التاني فورًا، ومن غير أي فاصل تحميل
+  els.forEach((el) => el.addEventListener('ended', () => {
+    idx = 1 - idx;
+    els[idx].currentTime = 0;
+    const pr = els[idx].play();
+    if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); }).catch((e) => fail(e));
+  }));
+  setInterval(() => {
+    if (!els[idx].paused) {
+      prog.style.width = Math.min(100, (elapsed() / total()) * 100).toFixed(2) + '%';
+      time.textContent = fmt(elapsed());
+    }
+  }, 400);
   showHint(true);
   // المتصفحات بتمنع التشغيل التلقائي: أول دوسة في أي حتة بعد الفتح بتشغّل الأغنية
   let armed = true;
@@ -398,10 +415,10 @@ async function setupAudio(man) {
     if (!armed) return;
     const t = e.target;
     if (t && t.closest && (t.closest('.voice-card') || t.closest('#playBtn'))) { disarm(); return; }
-    // بنفضل مسلّحين لحد ما التشغيل ينجح فعلاً
     if (play()) disarm();
   }
   document.addEventListener('pointerdown', firstTap, true);
+  ensure().then(() => { if (state.gestured) startReal(); }).catch(() => {});
 }
 
 /* ---------- الرسالة الصوتية ---------- */
