@@ -37,10 +37,9 @@ const manifest = {
   since: plan.since,
   kicker: plan.kicker || '',
   title: plan.title || '',
-  galleryTitle: plan.galleryTitle || 'لحظات',
-  pageTitle: plan.pageTitle || '.',
-  footNote: plan.footNote || '',
-  letter: plan.letter || [],
+  messages: plan.messages || [],
+  closing: plan.closing || [],
+  memoriesLabel: plan.memoriesLabel || 'memories',
   photos: [],
   audio: null
 };
@@ -53,7 +52,10 @@ for (const p of (plan.photos || [])) {
   const out = await enc(key, buf);
   const name = 'a' + (++n) + '.bin';
   writeFileSync(join(outDir, 'data', name), out.ct);
-  manifest.photos.push({ file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'image/jpeg', caption: p.caption || '', wide: !!p.wide });
+  manifest.photos.push({
+    file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'image/jpeg',
+    caption: p.caption || '', date: p.date || '', bubble: p.bubble || '', owner: p.owner || '', wide: !!p.wide
+  });
 }
 
 if (plan.audio && plan.audio.src && existsSync(join(srcDir, plan.audio.src))) {
@@ -62,7 +64,7 @@ if (plan.audio && plan.audio.src && existsSync(join(srcDir, plan.audio.src))) {
   const out = await enc(key, buf);
   const name = 'a' + (++n) + '.bin';
   writeFileSync(join(outDir, 'data', name), out.ct);
-  manifest.audio = { file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', title: plan.audio.title || '' };
+  manifest.audio = { file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', title: plan.audio.title || '', cover: plan.audio.cover || '' };
   console.log('audio:', basename(src), (buf.length / 1048576).toFixed(2) + 'MB');
 }
 

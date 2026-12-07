@@ -1,258 +1,305 @@
-// كل حاجة هنا بتتفك من المشفّر بعد كلمة السر. مفيش أي محتوى شخصي في الملفات المكشوفة.
+// كل حاجة شخصية هنا بتتفك من المشفّر بعد كلمة السر. الملفات المكشوفة فيها القفل والكود بس.
 const $ = (s) => document.querySelector(s);
-const el = (t, cls) => { const n = document.createElement(t); if (cls) n.className = cls; return n; };
-
-/* ---------- أدوات ---------- */
-const b64 = {
-  toBytes(s) {
-    const bin = atob(String(s || ''));
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-};
+const make = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
 const AR = (n, pad = 1) => Number(n).toLocaleString('ar-EG', { useGrouping: false, minimumIntegerDigits: pad });
+const b64ToBytes = (s) => { const bin = atob(String(s || '')); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
 
 /* ---------- كلمة السر ---------- */
-// كل الصيغ المعقولة لنفس التاريخ بترجع لنفس المفتاح
 const CANONICAL = '09012008';
-const ACCEPT = new Set(['09012008', '912008', '2008', '9012008', '01092008', '090108', '912008'.replace('0', '')]);
-// أرقام عربي/فارسي -> أرقام إنجليزي (لو كتبتها من كيبورد عربي)
+const ACCEPT = new Set(['09012008', '912008', '2008', '9012008', '01092008', '090108']);
 const toLatinDigits = (s) => String(s || '')
   .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
   .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
 
 function canonicalPassword(input) {
-  const digits = toLatinDigits(input).replace(/[^\d]/g, '');
+  const raw = toLatinDigits(input);
+  const digits = raw.replace(/[^\d]/g, '');
   if (!digits) return null;
-  if (digits === CANONICAL) return CANONICAL;
-  if (ACCEPT.has(digits)) return CANONICAL;
-  // 9-1-2008 بأي ترتيب فاصل
-  if (/^(9|09)[-/.]?(1|01)[-/.]?2008$/.test(String(input).trim())) return CANONICAL;
+  if (digits === CANONICAL || ACCEPT.has(digits)) return CANONICAL;
+  if (/^(9|09)[-/.](1|01)[-/.](2008)$/.test(raw.trim())) return CANONICAL;
   return null;
 }
 
+/* ---------- التشفير ---------- */
 let META = null;
 async function loadMeta() {
   const res = await fetch('data/meta.json', { cache: 'no-store' });
   if (!res.ok) throw new Error('meta');
   META = await res.json();
 }
-
 async function deriveKey(password) {
-  const raw = new TextEncoder().encode(password);
-  const base = await crypto.subtle.importKey('raw', raw, 'PBKDF2', false, ['deriveKey']);
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: b64.toBytes(META.salt), iterations: META.iter, hash: META.hash || 'SHA-256' },
+    { name: 'PBKDF2', salt: b64ToBytes(META.salt), iterations: META.iter, hash: META.hash || 'SHA-256' },
     base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']
   );
 }
+const dec = (key, ivB64, buf) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(ivB64) }, key, buf);
 
-async function decryptBuffer(key, ivB64, buf) {
-  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.toBytes(ivB64) }, key, buf);
-}
+const state = { key: null, man: null, photoURLs: [], audioURL: null };
 
 async function openWith(password) {
   const key = await deriveKey(password);
-  // اختبار سريع: توكن صغير مشفّر بنفس المفتاح
-  try {
-    const ct = b64.toBytes(META.check.ct);
-    await decryptBuffer(key, META.check.iv, ct);
-  } catch (e) { return null; }
+  try { await dec(key, META.check.iv, b64ToBytes(META.check.ct)); } catch (e) { return null; }
   const res = await fetch('data/m.bin', { cache: 'no-store' });
-  const man = JSON.parse(new TextDecoder().decode(await decryptBuffer(key, META.manifestIv, await res.arrayBuffer())));
+  const man = JSON.parse(new TextDecoder().decode(await dec(key, META.manifestIv, await res.arrayBuffer())));
   return { key, man };
 }
-
-/* ---------- فك الصور والأغنية ---------- */
-async function assetURL(key, item) {
+async function assetURL(item) {
   const res = await fetch('data/' + item.file, { cache: 'force-cache' });
-  const buf = await res.arrayBuffer();
-  const plain = await decryptBuffer(key, item.iv, buf);
+  const plain = await dec(state.key, item.iv, await res.arrayBuffer());
   return URL.createObjectURL(new Blob([plain], { type: item.type || 'application/octet-stream' }));
 }
 
 /* ---------- العداد ---------- */
-let sinceMs = 0, ticking = false;
+let counterRAF = 0;
 function startCounter(sinceISO) {
   const t0 = new Date(sinceISO).getTime();
-  sinceMs = Number.isFinite(t0) ? t0 : Date.now();
-  if (ticking) return;
-  ticking = true;
   const D = $('#cD'), H = $('#cH'), M = $('#cM'), S = $('#cS'), MS = $('#cMs');
+  const since = Number.isFinite(t0) ? t0 : Date.now();
   let last = {};
   const tick = () => {
-    const diff = Math.max(0, Date.now() - sinceMs);
-    const days = Math.floor(diff / 86400000);
-    const hours = Math.floor(diff / 3600000) % 24;
-    const mins = Math.floor(diff / 60000) % 60;
-    const secs = Math.floor(diff / 1000) % 60;
-    const ms = Math.floor(diff % 1000);
+    const d = Math.max(0, Date.now() - since);
+    const days = Math.floor(d / 86400000), hrs = Math.floor(d / 3600000) % 24;
+    const min = Math.floor(d / 60000) % 60, sec = Math.floor(d / 1000) % 60, ms = Math.floor(d % 1000);
     if (last.d !== days) { D.textContent = AR(days); last.d = days; }
-    if (last.h !== hours) { H.textContent = AR(hours, 2); last.h = hours; }
-    if (last.m !== mins) { M.textContent = AR(mins, 2); last.m = mins; }
-    if (last.s !== secs) { S.textContent = AR(secs, 2); last.s = secs; }
+    if (last.h !== hrs) { H.textContent = AR(hrs, 2); last.h = hrs; }
+    if (last.m !== min) { M.textContent = AR(min, 2); last.m = min; }
+    if (last.s !== sec) { S.textContent = AR(sec, 2); last.s = sec; }
     MS.textContent = AR(ms, 3);
-    requestAnimationFrame(tick);
+    counterRAF = requestAnimationFrame(tick);
   };
   tick();
 }
 
-/* ---------- الرسم ---------- */
-function reveal(node) {
-  if (!node) return;
-  const io = new IntersectionObserver((entries) => {
-    entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
-  }, { threshold: .16 });
-  io.observe(node);
+/* ---------- الشاشات ---------- */
+let screens = [], cur = 0;
+function addScreen(node) { screens.push(node); $('#screens').appendChild(node); return node; }
+
+function buildStory(man) {
+  // ١) العداد
+  const s1 = make('section', 'screen');
+  s1.innerHTML = `<div class="card-soft">
+      <p class="kicker">${man.kicker || 'since 1 july 2025'}</p>
+      <h1 class="counter-title">${man.title || 'وإحنا مع بعض من'}</h1>
+      <div class="grid4">
+        <div class="cell"><b id="cD">٠</b><i>يوم</i></div>
+        <div class="cell"><b id="cH">٠٠</b><i>ساعة</i></div>
+        <div class="cell"><b id="cM">٠٠</b><i>دقيقة</i></div>
+        <div class="cell"><b id="cS">٠٠</b><i>ثانية</i></div>
+      </div>
+      <div class="msrow">و<b id="cMs">٠٠٠</b> جزء من الثانية</div>
+    </div>`;
+  addScreen(s1);
+
+  // ٢) رسايل
+  (man.messages || []).forEach((m) => {
+    const text = typeof m === 'string' ? m : m.text;
+    const emoji = typeof m === 'string' ? '' : (m.emoji || '');
+    const s = make('section', 'screen');
+    s.innerHTML = `<div class="card-soft">${emoji ? `<span class="emoji">${emoji}</span>` : ''}<p class="msg">${escapeHTML(text || '')}</p></div>`;
+    addScreen(s);
+  });
+
+  // ٣) صور
+  (man.photos || []).forEach((p, i) => {
+    const s = make('section', 'screen');
+    const bubble = p.bubble ? `<div class="bubble">${escapeHTML(p.bubble)}</div>` : '';
+    const date = p.date ? `<div class="datepill"><span class="dot"></span>${escapeHTML(p.date)}</div>` : '';
+    s.innerHTML = `<div class="photo-screen">
+        ${bubble}
+        ${date}
+        <div class="photo-card"><div class="ph" id="ph${i}"></div></div>
+        ${p.caption ? `<p class="caption below">${escapeHTML(p.caption)}</p>` : ''}
+      </div>`;
+    addScreen(s);
+  });
+
+  // ٤) الختام
+  const end = make('section', 'screen');
+  const lines = (man.closing || []).map((t) => `<p class="msg">${escapeHTML(t)}</p>`).join('');
+  end.innerHTML = `<div class="card-soft"><div class="closing">${lines}</div>
+      <div style="margin-top:18px"><button class="pill" id="memoriesBtn" type="button">${escapeHTML(man.memoriesLabel || 'memories')}</button></div>
+    </div>`;
+  addScreen(end);
+
+  $('#memoriesBtn').onclick = () => {
+    const firstPhoto = 1 + (man.messages || []).length;
+    show(Math.min(firstPhoto, screens.length - 1));
+  };
+
+  // تحميل الصور (بعد فك التشفير)
+  (man.photos || []).forEach(async (p, i) => {
+    try {
+      const url = await assetURL(p);
+      state.photoURLs[i] = url;
+      const holder = $('#ph' + i);
+      if (holder) {
+        const img = make('img');
+        img.src = url; img.alt = p.caption || ''; img.decoding = 'async';
+        holder.replaceWith(img);
+      }
+    } catch (e) { /* الصورة مش موجودة */ }
+  });
 }
 
-function renderApp(man) {
-  $('#kicker').textContent = man.kicker || '';
-  $('#heroTitle').textContent = man.title || '';
-  $('#galleryTitle').textContent = man.galleryTitle || 'لحظات';
-  $('#footNote').textContent = man.footNote || '';
-  document.title = man.pageTitle || '.';
-  startCounter(man.since);
+function escapeHTML(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-  const gallery = $('#gallery');
-  (man.photos || []).forEach((p, i) => {
-    const fig = el('figure', 'card' + (p.wide ? ' wide' : ''));
-    fig.style.setProperty('--tilt', ((i % 2 ? 1 : -1) * (0.6 + (i % 3) * 0.35)).toFixed(2) + 'deg');
-    fig.style.transitionDelay = (i % 4) * 60 + 'ms';
-    const cap = p.caption ? el('figcaption') : null;
-    if (cap) cap.textContent = p.caption;
-    gallery.appendChild(fig);
-    reveal(fig);
-    assetURL(state.key, p).then((url) => {
-      const img = el('img');
-      img.src = url;
-      img.alt = p.caption || '';
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      if (cap) fig.insertBefore(img, cap); else fig.appendChild(img);
-      requestAnimationFrame(() => fig.classList.add('in'));
-    }).catch(() => { fig.remove(); });
+function show(i) {
+  if (i < 0 || i >= screens.length) return;
+  screens.forEach((s, k) => {
+    s.classList.toggle('active', k === i);
+    s.classList.toggle('out', k < i);
   });
-
-  const letter = $('#letter');
-  (man.letter || []).forEach((line, i) => {
-    const p = el('p');
-    if (i === (man.letter.length - 1)) p.className = 'sign';
-    p.textContent = line;
-    letter.appendChild(p);
-  });
-  reveal(letter);
-  reveal($('.gallery-wrap'));
-
-  if (man.audio) setupAudio(man.audio);
+  cur = i;
+  const nextBtn = $('#nextBtn');
+  const isLast = i === screens.length - 1;
+  nextBtn.classList.toggle('hide', isLast);
+  nextBtn.innerHTML = i === 0 ? 'next <span class="arw">→</span>' : 'next <span class="arw">→</span>';
 }
 
 /* ---------- الأغنية ---------- */
-async function setupAudio(track) {
-  const btn = $('#musicBtn');
+function setCover(url) {
+  const c = $('#cover');
+  if (!c || !url) return;
+  c.innerHTML = '';
+  const img = make('img');
+  img.src = url; img.alt = '';
+  c.appendChild(img);
+}
+function fmt(t) {
+  if (!Number.isFinite(t)) return '0:00';
+  const m = Math.floor(t / 60), s = Math.floor(t % 60);
+  return m + ':' + String(s).padStart(2, '0');
+}
+async function setupAudio(man) {
+  const bar = $('#musicbar');
   const audio = $('#song');
-  btn.hidden = false;
-  try {
-    const url = await assetURL(state.key, track);
-    audio.src = url;
-    audio.volume = 0.75;
-    const play = () => audio.play().then(() => btn.classList.add('playing')).catch(() => btn.classList.remove('playing'));
-    btn.onclick = () => { if (audio.paused) play(); else { audio.pause(); btn.classList.remove('playing'); } };
-    // بنحاول نشغل الأغنية على طول بعد ما الموقع يفتح
-    await play();
-  } catch (e) {
-    btn.hidden = true;
+  const playBtn = $('#playBtn');
+  bar.hidden = false;
+
+  if (!man.audio) {
+    $('#trackTitle').textContent = 'الأغنية لسه متحطتش';
+    $('#trackTime').textContent = '—';
+    playBtn.disabled = true;
+    return;
   }
+
+  $('#trackTitle').textContent = man.audio.title || 'أغنية';
+  try {
+    state.audioURL = await assetURL(man.audio);
+    audio.src = state.audioURL;
+    audio.volume = 0.8;
+  } catch (e) {
+    $('#trackTitle').textContent = 'الأغنية مش موجودة';
+    playBtn.disabled = true;
+    return;
+  }
+  const play = () => audio.play().then(() => bar.classList.add('playing')).catch(() => bar.classList.remove('playing'));
+  playBtn.onclick = () => { if (audio.paused) play(); else { audio.pause(); bar.classList.remove('playing'); } };
+  audio.addEventListener('timeupdate', () => {
+    const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
+    $('#prog').style.width = pct.toFixed(2) + '%';
+    $('#trackTime').textContent = fmt(audio.currentTime);
+  });
+  audio.addEventListener('ended', () => bar.classList.remove('playing'));
+  play(); // بنحاول نشغلها على طول بعد الفتح
 }
 
-/* ---------- خلفية متحركة ---------- */
-function startBg() {
-  const cv = $('#bg');
-  const ctx = cv.getContext('2d');
-  let w = 0, h = 0, dpr = 1, dots = [];
+/* ---------- قلوب طايرة ---------- */
+function startHearts() {
+  const cv = $('#hearts'), ctx = cv.getContext('2d');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let w, h, dpr, items = [];
+  const heart = (x, y, s, color, a) => {
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.beginPath();
+    ctx.moveTo(0, 3); ctx.bezierCurveTo(0, 0, -3, -1.2, -3.4, -3.2);
+    ctx.bezierCurveTo(-3.8, -5.6, -1.2, -6.6, 0, -4.4);
+    ctx.bezierCurveTo(1.2, -6.6, 3.8, -5.6, 3.4, -3.2);
+    ctx.bezierCurveTo(3, -1.2, 0, 0, 0, 3);
+    ctx.fillStyle = 'rgba(' + color + ',' + a + ')'; ctx.fill(); ctx.restore();
+  };
   const resize = () => {
     dpr = Math.min(devicePixelRatio || 1, 2);
-    w = cv.width = Math.floor(innerWidth * dpr);
-    h = cv.height = Math.floor(innerHeight * dpr);
-    const n = innerWidth < 520 ? 16 : 26;
-    dots = Array.from({ length: n }, () => ({
-      x: Math.random() * w, y: Math.random() * h,
-      r: (0.6 + Math.random() * 2.2) * dpr,
-      vy: (0.06 + Math.random() * 0.22) * dpr,
-      vx: (Math.random() - .5) * 0.12 * dpr,
-      a: 0.10 + Math.random() * 0.35,
-      hue: Math.random() > .5 ? '255,111,145' : '233,197,138'
+    w = cv.width = innerWidth * dpr; h = cv.height = innerHeight * dpr;
+    const n = innerWidth < 480 ? 14 : 22;
+    items = Array.from({ length: n }, () => ({
+      x: Math.random() * w, y: Math.random() * h, s: (0.7 + Math.random() * 1.5) * dpr,
+      vy: (0.12 + Math.random() * 0.35) * dpr, vx: (Math.random() - .5) * .15 * dpr,
+      a: .10 + Math.random() * .30, c: Math.random() > .45 ? '214,120,110' : '232,170,150'
     }));
   };
-  resize();
-  addEventListener('resize', resize, { passive: true });
-  const draw = () => {
+  resize(); addEventListener('resize', resize, { passive: true });
+  const loop = () => {
     ctx.clearRect(0, 0, w, h);
-    for (const d of dots) {
-      d.y -= d.vy; d.x += d.vx;
-      if (d.y < -10) { d.y = h + 10; d.x = Math.random() * w; }
-      if (d.x < -10) d.x = w + 10; if (d.x > w + 10) d.x = -10;
-      ctx.beginPath();
-      ctx.fillStyle = 'rgba(' + d.hue + ',' + d.a + ')';
-      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-      ctx.fill();
+    for (const it of items) {
+      it.y -= it.vy; it.x += it.vx;
+      if (it.y < -20) { it.y = h + 20; it.x = Math.random() * w; }
+      if (it.x < -20) it.x = w + 20; if (it.x > w + 20) it.x = -20;
+      heart(it.x, it.y, it.s, it.c, it.a);
     }
-    if (!reduce) requestAnimationFrame(draw);
+    if (!reduce) requestAnimationFrame(loop);
   };
-  draw();
+  loop();
 }
 
 /* ---------- التشغيل ---------- */
-const state = { key: null };
-
 async function unlock(password) {
   const out = await openWith(password);
   if (!out) return false;
-  state.key = out.key;
+  state.key = out.key; state.man = out.man;
   const lock = $('#lock');
-  lock.classList.add('gone');
-  const app = $('#app');
-  app.hidden = false;
-  renderApp(out.man);
-  requestAnimationFrame(() => app.classList.add('in'));
-  setTimeout(() => { lock.style.display = 'none'; }, 750);
+  buildStory(out.man);
+  $('#story').hidden = false;
+  show(0);
+  startCounter(out.man.since);
+  setupAudio(out.man);
+  lock.classList.add('out');
+  setTimeout(() => { lock.classList.remove('active'); lock.style.display = 'none'; }, 560);
   return true;
 }
 
+function bindNav() {
+  $('#nextBtn').onclick = () => show(cur + 1);
+  let sx = 0, sy = 0, moved = false;
+  document.addEventListener('touchstart', (e) => { const t = e.touches[0]; sx = t.clientX; sy = t.clientY; moved = false; }, { passive: true });
+  document.addEventListener('touchmove', () => { moved = true; }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (!moved) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy)) return;
+    if (dx < 0) show(cur + 1); else show(cur - 1);
+  }, { passive: true });
+  addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') show(cur + 1);
+    if (e.key === 'ArrowRight') show(cur - 1);
+  });
+}
+
 async function boot() {
-  startBg();
+  startHearts();
+  bindNav();
   try { await loadMeta(); } catch (e) {
-    $('#lockSub') && 0;
-    $('#err').hidden = false;
-    $('#err').textContent = 'الملف لسه مش جاهز';
+    const err = $('#err'); err.hidden = false; err.textContent = 'الملف لسه مش جاهز';
     $('#go').disabled = true;
     return;
   }
-  const form = $('#lockForm');
-  const pw = $('#pw');
-  const err = $('#err');
+  const form = $('#lockForm'), pw = $('#pw'), err = $('#err'), btn = $('#go');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.hidden = true;
     const canon = canonicalPassword(pw.value);
     if (!canon) { fail(); return; }
-    const btn = $('#go');
     btn.disabled = true; btn.textContent = 'بيفتح...';
-    try {
-      const ok = await unlock(canon);
-      if (!ok) { fail(); }
-    } catch (e2) { fail(); }
-    btn.disabled = false; btn.textContent = 'افتح';
+    try { if (!(await unlock(canon))) fail(); }
+    catch (e2) { fail(); }
+    btn.disabled = false; btn.innerHTML = 'Unlock <span class="arw">→</span>';
   });
   function fail() {
-    const card = document.querySelector('.lock-card');
-    card.classList.remove('shake');
-    void card.offsetWidth;
-    card.classList.add('shake');
-    err.hidden = false;
-    pw.select();
+    const lock = $('#lock');
+    lock.classList.remove('shake'); void lock.offsetWidth; lock.classList.add('shake');
+    err.hidden = false; pw.select();
   }
   pw.focus();
 }
