@@ -38,6 +38,9 @@ const manifest = {
   kicker: plan.kicker || '',
   title: plan.title || '',
   messages: plan.messages || [],
+  name: plan.name || '',
+  nameLatin: plan.nameLatin || '',
+  voice: null,
   closing: plan.closing || [],
   memoriesLabel: plan.memoriesLabel || 'memories',
   photos: [],
@@ -70,8 +73,21 @@ if (plan.audio && plan.audio.src && existsSync(join(srcDir, plan.audio.src))) {
   const out = await enc(key, buf);
   const name = 'a' + (++n) + '.bin';
   writeFileSync(join(outDir, 'data', name), out.ct);
-  manifest.audio = { file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', title: plan.audio.title || '', cover: plan.audio.cover || '' };
-  console.log('audio:', basename(src), (buf.length / 1048576).toFixed(2) + 'MB');
+  manifest.audio = { mode: 'file', file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', title: plan.audio.title || '' };
+  console.log('audio file:', basename(src), (buf.length / 1048576).toFixed(2) + 'MB');
+} else if (plan.audio && plan.audio.embed && plan.audio.embed.id) {
+  manifest.audio = { mode: 'embed', provider: plan.audio.embed.provider || 'youtube', id: plan.audio.embed.id, title: plan.audio.title || '' };
+  console.log('audio embed:', manifest.audio.provider, manifest.audio.id);
+}
+
+if (plan.voice && plan.voice.src && existsSync(join(srcDir, plan.voice.src))) {
+  const src = join(srcDir, plan.voice.src);
+  const buf = readFileSync(src);
+  const out = await enc(key, buf);
+  const name = 'a' + (++n) + '.bin';
+  writeFileSync(join(outDir, 'data', name), out.ct);
+  manifest.voice = { file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', caption: plan.voice.caption || '' };
+  console.log('voice:', basename(src), (buf.length / 1024).toFixed(0) + 'KB');
 }
 
 const manOut = await enc(key, new TextEncoder().encode(JSON.stringify(manifest)));

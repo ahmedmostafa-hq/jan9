@@ -82,6 +82,7 @@ function buildStory(man) {
   s1.innerHTML = `<div class="card-soft">
       <p class="kicker">${man.kicker || 'since 1 july 2025'}</p>
       <h1 class="counter-title">${man.title || 'وإحنا مع بعض من'}</h1>
+      ${man.name ? `<p class="name-ar">${escapeHTML(man.name)}</p>` : ''}
       <div class="grid4">
         <div class="cell"><b id="cD">٠</b><i>يوم</i></div>
         <div class="cell"><b id="cH">٠٠</b><i>ساعة</i></div>
@@ -100,6 +101,9 @@ function buildStory(man) {
     s.innerHTML = `<div class="card-soft">${emoji ? `<span class="emoji">${emoji}</span>` : ''}<p class="msg">${escapeHTML(text || '')}</p></div>`;
     addScreen(s);
   });
+
+  // ٢ب) رسالة صوتية
+  if (man.voice) addScreen(voiceScreen(man.voice));
 
   // ٣) صور
   (man.photos || []).forEach((p, i) => {
@@ -122,6 +126,7 @@ function buildStory(man) {
   const end = make('section', 'screen');
   const lines = (man.closing || []).map((t) => `<p class="msg">${escapeHTML(t)}</p>`).join('');
   end.innerHTML = `<div class="card-soft"><div class="closing">${lines}</div>
+      ${man.nameLatin ? `<div class="signature">${escapeHTML(man.nameLatin)}</div>` : ''}
       <div style="margin-top:18px"><button class="pill" id="memoriesBtn" type="button">${escapeHTML(man.memoriesLabel || 'memories')}</button></div>
     </div>`;
   addScreen(end);
@@ -170,6 +175,9 @@ function show(i) {
 }
 
 /* ---------- الأغنية ---------- */
+let songPause = () => {};    // إيقاف الأغنية من أي مكان
+let pauseVoice = () => {};   // إيقاف الرسالة الصوتية من أي مكان
+
 function setCover(url) {
   const c = $('#cover');
   if (!c || !url) return;
@@ -183,38 +191,169 @@ function fmt(t) {
   const m = Math.floor(t / 60), s = Math.floor(t % 60);
   return m + ':' + String(s).padStart(2, '0');
 }
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = src; el.async = true;
+    el.onload = res; el.onerror = rej;
+    document.head.appendChild(el);
+  });
+}
+
 async function setupAudio(man) {
-  const bar = $('#musicbar');
-  const audio = $('#song');
-  const playBtn = $('#playBtn');
+  const bar = $('#musicbar'), playBtn = $('#playBtn');
+  const title = $('#trackTitle'), time = $('#trackTime'), prog = $('#prog'), hint = $('#trackHint');
   bar.hidden = false;
 
   if (!man.audio) {
-    $('#trackTitle').textContent = 'الأغنية لسه متحطتش';
-    $('#trackTime').textContent = '—';
+    title.textContent = 'الأغنية لسه متحطتش';
+    time.textContent = '—';
     playBtn.disabled = true;
     return;
   }
 
-  $('#trackTitle').textContent = man.audio.title || 'أغنية';
+  title.textContent = man.audio.title || 'أغنية';
+  const setPlaying = (on) => bar.classList.toggle('playing', !!on);
+  const showHint = (on) => { if (hint) hint.hidden = !on; };
+
+  if (man.audio.mode === 'embed') {
+    // مشغّل رسمي مخفي، والشريط اللي تحت هو اللي بيتحكم فيه
+    try {
+      const holder = make('div', 'embed-holder');
+      holder.innerHTML = '<div id="embedPlayer"></div>';
+      document.body.appendChild(holder);
+      await loadScript('https://www.youtube.com/iframe_api');
+      await new Promise((res, rej) => {
+        let n = 0;
+        const t = setInterval(() => {
+          if (window.YT && window.YT.Player) { clearInterval(t); res(); }
+          else if (++n > 75) { clearInterval(t); rej(new Error('yt api')); }
+        }, 200);
+      });
+      let ready = false, wantPlay = true;
+      const player = new window.YT.Player('embedPlayer', {
+        videoId: man.audio.id,
+        playerVars: { autoplay: 0, controls: 0, disablekb: 1, playsinline: 1, rel: 0, modestbranding: 1, iv_load_policy: 3 },
+        events: {
+          onReady: () => { ready = true; if (wantPlay) tryPlay(); },
+          onStateChange: (e) => {
+            const playing = e.data === 1;
+            setPlaying(playing);
+            if (playing) showHint(false);
+            if (e.data === 0) { try { player.seekTo(0); player.pauseVideo(); } catch (err) {} }
+          }
+        }
+      });
+      const play = () => { try { player.playVideo(); } catch (e) {} };
+      const pause = () => { try { player.pauseVideo(); } catch (e) {} setPlaying(false); };
+      songPause = pause;
+      const tryPlay = () => {
+        if (!ready) { wantPlay = true; return; }
+        wantPlay = true;
+        play();
+        setTimeout(() => { if (!bar.classList.contains('playing')) showHint(true); }, 1000);
+      };
+      playBtn.onclick = () => {
+        if (bar.classList.contains('playing')) { wantPlay = false; pause(); }
+        else { pauseVoice(); tryPlay(); }
+      };
+      setInterval(() => {
+        if (!ready || typeof player.getCurrentTime !== 'function') return;
+        const d = player.getDuration() || 0, c = player.getCurrentTime() || 0;
+        prog.style.width = (d ? (c / d) * 100 : 0).toFixed(2) + '%';
+        time.textContent = fmt(c);
+      }, 500);
+      return;
+    } catch (e) {
+      title.textContent = 'الأغنية مش راضية تشتغل';
+      playBtn.disabled = true;
+      return;
+    }
+  }
+
+  // ملف صوت مشفّر جوه الموقع
+  const audio = $('#song');
   try {
-    state.audioURL = await assetURL(man.audio);
-    audio.src = state.audioURL;
-    audio.volume = 0.8;
+    const url = await assetURL(man.audio);
+    audio.src = url;
+    audio.volume = 0.85;
   } catch (e) {
-    $('#trackTitle').textContent = 'الأغنية مش موجودة';
+    title.textContent = 'الأغنية مش موجودة';
     playBtn.disabled = true;
     return;
   }
-  const play = () => audio.play().then(() => bar.classList.add('playing')).catch(() => bar.classList.remove('playing'));
-  playBtn.onclick = () => { if (audio.paused) play(); else { audio.pause(); bar.classList.remove('playing'); } };
+  const play = () => audio.play().then(() => setPlaying(true)).catch(() => { setPlaying(false); showHint(true); });
+  const pause = () => { audio.pause(); setPlaying(false); };
+  songPause = pause;
+  playBtn.onclick = () => {
+    if (audio.paused) { pauseVoice(); play(); }
+    else pause();
+  };
   audio.addEventListener('timeupdate', () => {
-    const pct = audio.duration ? (audio.currentTime / audio.duration) * 100 : 0;
-    $('#prog').style.width = pct.toFixed(2) + '%';
-    $('#trackTime').textContent = fmt(audio.currentTime);
+    prog.style.width = (audio.duration ? (audio.currentTime / audio.duration) * 100 : 0).toFixed(2) + '%';
+    time.textContent = fmt(audio.currentTime);
   });
-  audio.addEventListener('ended', () => bar.classList.remove('playing'));
-  play(); // بنحاول نشغلها على طول بعد الفتح
+  audio.addEventListener('ended', () => setPlaying(false));
+  play();
+}
+
+/* ---------- الرسالة الصوتية ---------- */
+const VOICE_BARS = 34;
+
+function voiceScreen(v) {
+  const bars = Array.from({ length: VOICE_BARS }, (_, i) => {
+    const h = 22 + Math.round(66 * Math.abs(Math.sin((i + 1) * 1.7) * Math.cos(i * 0.55)));
+    return `<i style="height:${h}%"></i>`;
+  }).join('');
+  const s = make('section', 'screen');
+  s.innerHTML = `<div class="card-soft voice-card">
+      <div class="voice-top">
+        <button class="voice-play" id="voiceBtn" type="button" aria-label="تشغيل الرسالة الصوتية">
+          <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+          <svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.2"/></svg>
+        </button>
+        <div class="voice-wave" id="voiceWave">${bars}</div>
+        <span class="voice-time" id="voiceTime">0:00</span>
+      </div>
+      <p class="voice-caption">${escapeHTML(v.caption || '')}</p>
+    </div>`;
+  return s;
+}
+
+async function setupVoice(man) {
+  if (!man.voice) return;
+  const audio = $('#voiceAudio'), card = $('.voice-card');
+  const btn = $('#voiceBtn'), wave = $('#voiceWave'), time = $('#voiceTime');
+  if (!audio || !btn || !wave) return;
+  try {
+    audio.src = await assetURL(man.voice);
+  } catch (e) {
+    btn.disabled = true;
+    return;
+  }
+  const bars = [...wave.children];
+  const paint = (pct) => {
+    const n = Math.round(bars.length * Math.max(0, Math.min(1, pct)));
+    bars.forEach((b, i) => b.classList.toggle('on', i < n));
+  };
+  const play = () => audio.play().then(() => card.classList.add('playing')).catch(() => {});
+  const pause = () => { audio.pause(); card.classList.remove('playing'); };
+  pauseVoice = pause;
+  btn.onclick = () => {
+    if (audio.paused) { songPause(); play(); }
+    else pause();
+  };
+  audio.addEventListener('timeupdate', () => {
+    const pct = audio.duration ? audio.currentTime / audio.duration : 0;
+    paint(pct);
+    time.textContent = fmt(audio.currentTime);
+  });
+  audio.addEventListener('ended', () => {
+    card.classList.remove('playing');
+    paint(0);
+    audio.currentTime = 0;
+    time.textContent = fmt(audio.duration || 0);
+  });
 }
 
 /* ---------- قلوب طايرة ---------- */
@@ -265,6 +404,7 @@ async function unlock(password) {
   show(0);
   startCounter(out.man.since);
   setupAudio(out.man);
+  setupVoice(out.man);
   lock.classList.add('out');
   setTimeout(() => { lock.classList.remove('active'); lock.style.display = 'none'; }, 560);
   return true;
