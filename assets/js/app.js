@@ -95,6 +95,7 @@ function buildStory(man) {
         <div class="cell"><b id="cS">٠٠</b><i>ثانية</i></div>
       </div>
       <div class="msrow">و<b id="cMs">٠٠٠</b> جزء من الثانية</div>
+      ${man.moment ? `<div class="moment">${escapeHTML(man.moment)}</div>` : ''}
       ${(man.stats || []).length ? `<div class="stats">${man.stats.map((s) => `<span class="stat"><span class="stat-k">${escapeHTML(s.label)}:</span> <span class="stat-v">${escapeHTML(s.value)}</span></span>`).join('')}</div>` : ''}
     </div>`;
   addScreen(s1);

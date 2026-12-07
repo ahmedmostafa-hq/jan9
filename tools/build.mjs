@@ -101,6 +101,7 @@ if (plan.voice && plan.voice.src && existsSync(join(srcDir, plan.voice.src))) {
 }
 
 manifest.stats = plan.stats || [];
+manifest.moment = plan.moment || '';
 manifest.titleDate = plan.titleDate || '';
 const manOut = await enc(key, new TextEncoder().encode(JSON.stringify(manifest)));
 writeFileSync(join(outDir, 'data', 'm.bin'), manOut.ct);
