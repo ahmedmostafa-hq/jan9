@@ -48,6 +48,7 @@ const manifest = {
   nameLatin: plan.nameLatin || '',
   voice: null,
   closing: plan.closing || [],
+  closingSign: plan.closingSign || '',
   memoriesLabel: plan.memoriesLabel || 'memories',
   photos: [],
   audio: null

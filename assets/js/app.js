@@ -136,14 +136,18 @@ function buildStory(man) {
 
   state.photosDone = Promise.allSettled(screens.filter((x) => x.__loaded).map((x) => x.__loaded));
 
-  // ٤) الختام
-  const end = make('section', 'screen');
-  const lines = (man.closing || []).map((t) => `<p class="msg">${escapeHTML(t)}</p>`).join('');
-  end.innerHTML = `<div class="card-soft"><div class="closing">${lines}</div>
-      ${man.nameLatin ? `<div class="signature">${escapeHTML(man.nameLatin)}</div>` : ''}
-      <div style="margin-top:18px"><button class="pill" id="memoriesBtn" type="button">${escapeHTML(man.memoriesLabel || 'memories')}</button></div>
-    </div>`;
-  addScreen(end);
+  // ٤) الختام: كل فقرة على شاشتها، وكل واحدة بتوصل لوحدها
+  const paras = (man.closing || []).filter((t) => String(t || '').trim());
+  paras.forEach((t, k) => {
+    const last = k === paras.length - 1;
+    const s = make('section', 'screen letter');
+    s.innerHTML = `<div class="card-soft letter-card">
+        <p class="msg letter-p">${escapeHTML(t)}</p>
+        ${last && man.closingSign ? `<div class="signature">${escapeHTML(man.closingSign)}</div>` : ''}
+        ${last ? `<div style="margin-top:18px"><button class="pill" id="memoriesBtn" type="button">${escapeHTML(man.memoriesLabel || 'memories')}</button></div>` : ''}
+      </div>`;
+    addScreen(s);
+  });
 
   $('#memoriesBtn').onclick = () => {
     const firstPhoto = 1 + (man.messages || []).length;
