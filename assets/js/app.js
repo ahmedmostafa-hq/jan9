@@ -155,7 +155,7 @@ function show(i) {
   const nextBtn = $('#nextBtn');
   const isLast = i === screens.length - 1;
   nextBtn.classList.toggle('hide', isLast);
-  nextBtn.innerHTML = i === 0 ? 'next <span class="arw">→</span>' : 'next <span class="arw">→</span>';
+  nextBtn.innerHTML = 'التالي <span class="arw">←</span>';
 }
 
 /* ---------- الأغنية ---------- */
