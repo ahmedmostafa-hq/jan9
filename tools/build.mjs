@@ -8,7 +8,7 @@ const [, , srcDir, outDir] = process.argv;
 if (!srcDir || !outDir) { console.error('usage: node tools/build.mjs <src-dir> <out-dir>'); process.exit(1); }
 
 const CANONICAL = '09012008';
-const ITER = 310000;
+const ITER = 600000;
 const plan = JSON.parse(readFileSync(join(srcDir, 'plan.json'), 'utf8'));
 
 const b64 = (buf) => Buffer.from(buf).toString('base64');
