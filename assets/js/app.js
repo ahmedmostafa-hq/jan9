@@ -45,16 +45,18 @@ async function openWith(password) {
   const man = JSON.parse(new TextDecoder().decode(await dec(key, META.manifestIv, await res.arrayBuffer())));
   return { key, man };
 }
-async function assetURL(item, reload) {
+async function assetURL(item, reload, forceType) {
   const res = await fetch('data/' + item.file, reload ? { cache: 'reload' } : undefined);
   if (!res.ok) throw new Error('asset ' + res.status);
   const plain = await dec(state.key, item.iv, await res.arrayBuffer());
-  return URL.createObjectURL(new Blob([plain], { type: item.type || 'application/octet-stream' }));
+  // النوع بنحدده بنفسنا: WebKit بيرفض يشغّل blob نوعه application/octet-stream
+  const type = forceType || item.type || 'application/octet-stream';
+  return URL.createObjectURL(new Blob([plain], { type }));
 }
 // لو الملف جاي من كاش قديم مش متفك، بنعيد التحميل من الشبكة مرة واحدة
-async function assetURLSafe(item) {
-  try { return await assetURL(item, false); }
-  catch (e) { return await assetURL(item, true); }
+async function assetURLSafe(item, forceType) {
+  try { return await assetURL(item, false, forceType); }
+  catch (e) { return await assetURL(item, true, forceType); }
 }
 
 /* ---------- العداد ---------- */
@@ -172,7 +174,7 @@ function setupPhotoScreen(s, p, items) {
     };
     const loadedP = (async () => {
       try {
-        const url = await assetURLSafe(it);
+        const url = await assetURLSafe(it, 'image/jpeg');
         state.photoURLs.push(url);
         const img = make('img');
         img.alt = p.caption || '';
@@ -335,17 +337,20 @@ async function setupAudio(man) {
 
   // ملف صوت مشفّر جوه الموقع
   const audio = $('#song');
-  let ready = null;
+  // بنسلّح العنصر بصوت ساكت صغير جدًا من الأول: أول دوسة بتشغّله جوه الدوسة نفسها،
+  // وبعد كده WebKit بيسمح بتشغيل الملف الحقيقي حتى لو جه بعد انتظار
+  const SILENT = 'data:audio/wav;base64,UklGRqQCAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YYACAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+  audio.src = SILENT;
+  audio.load();
+  let songUrl = null, loading = null, pendingPlay = false;
   const ensure = () => {
-    if (!ready) {
-      ready = assetURL(man.audio)
-        .then((url) => { audio.src = url; audio.volume = 0.85; })
-        .catch(() => { title.textContent = 'الأغنية مش موجودة'; playBtn.disabled = true; throw new Error('song'); });
+    if (!loading) {
+      loading = assetURLSafe(man.audio, 'audio/mpeg')
+        .then((url) => { songUrl = url; audio.volume = 0.85; return url; })
+        .catch((e) => { title.textContent = 'الأغنية مش موجودة'; playBtn.disabled = true; throw e; });
     }
-    return ready;
+    return loading;
   };
-  // بنفكّها في الخلفية على طول، عشان وقت الدوسة تكون جاهزة (iOS بترفض play بعد انتظار)
-  let pendingPlay = false;
   ensure().catch(() => {});
   // أي رفض للتشغيل لازم يبان على الشاشة، مش يتبلع
   const fail = (e) => {
@@ -356,15 +361,20 @@ async function setupAudio(man) {
     console.warn('song play failed', nm, e && e.message);
   };
   audio.addEventListener('error', () => fail(audio.error || { name: 'audio error' }));
+  const startReal = () => {
+    if (!songUrl) return false;
+    if (audio.src !== songUrl) { audio.src = songUrl; audio.load(); }
+    const pr = audio.play();
+    if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); })
+      .catch((e) => { setPlaying(false); fail(e); });
+    return true;
+  };
   const play = () => {
-    if (audio.src) {
-      const pr = audio.play();
-      if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); })
-        .catch((e) => { setPlaying(false); fail(e); });
-      return true;
-    }
+    if (startReal()) return true;
+    // مش جاهزة لسه: بنشغّل الساكت جوه الدوسة (ده اللي بيفتح العنصر في iOS)
+    try { const pr = audio.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) {}
     pendingPlay = true;
-    ensure().then(() => { if (pendingPlay) { pendingPlay = false; play(); } }).catch(() => {});
+    ensure().then(() => { if (pendingPlay) { pendingPlay = false; startReal(); } }).catch(() => {});
     return false;
   };
   const pause = () => { audio.pause(); setPlaying(false); };
@@ -386,8 +396,8 @@ async function setupAudio(man) {
     if (!armed) return;
     const t = e.target;
     if (t && t.closest && (t.closest('.voice-card') || t.closest('#playBtn'))) { disarm(); return; }
-    disarm();
-    if (audio.paused) play();
+    // بنفضل مسلّحين لحد ما التشغيل ينجح فعلاً
+    if (play()) disarm();
   }
   document.addEventListener('pointerdown', firstTap, true);
 }
@@ -421,7 +431,8 @@ async function setupVoice(man) {
   const btn = $('#voiceBtn'), wave = $('#voiceWave'), time = $('#voiceTime');
   if (!audio || !btn || !wave) return;
   try {
-    audio.src = await assetURL(man.voice);
+    audio.src = await assetURLSafe(man.voice, 'audio/mpeg');
+    audio.load();
   } catch (e) {
     btn.disabled = true;
     return;
