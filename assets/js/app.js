@@ -122,7 +122,7 @@ function buildStory(man) {
     const cards = items.map((it) => {
       const ar = it.w && it.h ? (it.w / it.h).toFixed(4) : 0.75;
       const bg = it.lqip ? `background-image:url('${it.lqip}')` : '';
-      return `<div class="photo-card"><div class="ph" style="--ar:${ar};${bg}">${p.line ? `<div class="ph-line"><span>${escapeHTML(p.line)}</span></div>` : ''}</div></div>`;
+      return `<div class="photo-card"><div class="ph" style="--ar:${ar};${bg}"></div></div>`;
     }).join('');
     s.innerHTML = `<div class="photo-screen${duo ? ' duo' : ''}">
         ${bubble}
@@ -159,25 +159,17 @@ function buildStory(man) {
 // كارت الصورة: بلور خفيف + جملة، وبعد ما الصورة تتفك وتتقرا الجملة تبان الصورة ويظهر زر التالي
 function setupPhotoScreen(s, p, items) {
   const cards = [...s.querySelectorAll('.photo-card')];
-  const starts = [];
   const loadedList = [];
-  const words = String(p.line || '').trim().split(/\s+/).filter(Boolean).length;
-  const readMs = Math.max(1800, Math.min(6500, 1100 + words * 330));
   const gates = cards.map((card, k) => {
-    const lineEl = card.querySelector('.ph-line');
     const it = items[k] || {};
-    let loaded = false, timerDone = false, shown = false, resolveGate;
+    let loaded = false, shown = false, resolveGate;
     const gate = new Promise((res) => { resolveGate = res; });
     const reveal = () => {
-      if (shown || !loaded || !timerDone) return;
+      if (shown || !loaded) return;
       shown = true;
       card.classList.add('revealed');
-      if (lineEl) lineEl.classList.add('gone');
       resolveGate();
     };
-    // دوسة على الكارت بتقصّر وقت القراءة
-    card.addEventListener('click', () => { if (!loaded) return; timerDone = true; reveal(); });
-    starts.push(() => { if (!card.__timer) card.__timer = setTimeout(() => { timerDone = true; reveal(); }, readMs); });
     const loadedP = (async () => {
       try {
         const url = await assetURLSafe(it);
@@ -197,9 +189,6 @@ function setupPhotoScreen(s, p, items) {
       } catch (e) {
         loaded = true; shown = true;
         card.classList.add('failed');
-        const t = lineEl && lineEl.querySelector('span');
-        if (t) t.textContent = 'الصورة مش راضية تتحمل';
-        if (lineEl) lineEl.classList.remove('gone');
         console.warn('photo failed', it && it.file, e && e.message);
         resolveGate();
       }
@@ -208,7 +197,6 @@ function setupPhotoScreen(s, p, items) {
     return gate;
   });
   s.__gate = Promise.all(gates);
-  s.__startCards = () => starts.forEach((f) => f());
   s.__loaded = Promise.allSettled(loadedList);
 }
 
@@ -358,12 +346,21 @@ async function setupAudio(man) {
   };
   // بنفكّها في الخلفية على طول، عشان وقت الدوسة تكون جاهزة (iOS بترفض play بعد انتظار)
   let pendingPlay = false;
-  setTimeout(() => { ensure().catch(() => {}); }, 800);
+  ensure().catch(() => {});
+  // أي رفض للتشغيل لازم يبان على الشاشة، مش يتبلع
+  const fail = (e) => {
+    const nm = (e && (e.name || e.code)) || '';
+    title.textContent = 'الأغنية مش بتشتغل' + (nm ? ' (' + nm + ')' : '');
+    showHint(true);
+    if (hint) hint.textContent = 'دوسي على ▶ تاني' + (nm ? ' · ' + nm : '');
+    console.warn('song play failed', nm, e && e.message);
+  };
+  audio.addEventListener('error', () => fail(audio.error || { name: 'audio error' }));
   const play = () => {
     if (audio.src) {
       const pr = audio.play();
       if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); })
-        .catch((e) => { setPlaying(false); showHint(true); console.warn('song play blocked', e && e.name); });
+        .catch((e) => { setPlaying(false); fail(e); });
       return true;
     }
     pendingPlay = true;
