@@ -1,6 +1,6 @@
 // تشفير محتوى الموقع. بياخد مجلد فيه الصور والأغنية و plan.json ويطلع data/ مشفّرة.
 // الاستخدام: node tools/build.mjs <src-dir> <out-dir>
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync, statSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
 import { webcrypto as crypto, createHash } from 'node:crypto';
 
@@ -116,8 +116,7 @@ writeFileSync(join(outDir, 'data', 'meta.json'), JSON.stringify({
 const assetHash = (p) => createHash('sha256').update(readFileSync(join(outDir, p))).digest('hex').slice(0, 10);
 const jsH = assetHash('assets/js/app.js'), cssH = assetHash('assets/css/site.css');
 const jsOut = `app.${jsH}.js`, cssOut = `site.${cssH}.css`;
-for (const f of readdirSync(join(outDir, 'assets', 'js'))) { if (/^app\.[0-9a-f]{10}\.js$/.test(f) && f !== jsOut) unlinkSync(join(outDir, 'assets', 'js', f)); }
-for (const f of readdirSync(join(outDir, 'assets', 'css'))) { if (/^site\.[0-9a-f]{10}\.css$/.test(f) && f !== cssOut) unlinkSync(join(outDir, 'assets', 'css', f)); }
+// بنسيب نسخ الأصول القديمة: أي لينك قديم بعتناه لازم يفضل شغال
 writeFileSync(join(outDir, 'assets', 'js', jsOut), readFileSync(join(outDir, 'assets', 'js', 'app.js')));
 writeFileSync(join(outDir, 'assets', 'css', cssOut), readFileSync(join(outDir, 'assets', 'css', 'site.css')));
 const html = readFileSync(join(outDir, 'index.html'), 'utf8')
@@ -127,9 +126,10 @@ writeFileSync(join(outDir, 'index.html'), html);
 // مدخل تاني باسم جديد مع كل بناء: الرابط ده مستحيل يجي من كاش قديم
 const entry = 'start-' + jsH + '.html';
 writeFileSync(join(outDir, entry), html);
-for (const f of readdirSync(outDir)) {
-  if (/^start-[0-9a-f]{10}\.html$/.test(f) && f !== entry) unlinkSync(join(outDir, f));
-}
+// بنسيب آخر ٣ مداخل بس (كل واحد بيشاور على أصوله اللي لسه موجودة)
+const starts = readdirSync(outDir).filter((f) => /^start-[0-9a-f]{10}\.html$/.test(f));
+starts.sort((a, b) => statSync(join(outDir, b)).mtimeMs - statSync(join(outDir, a)).mtimeMs);
+for (const f of starts.slice(3)) unlinkSync(join(outDir, f));
 console.log('assets:', jsOut, cssOut);
 
 console.log('photos:', manifest.photos.length, '| audio:', manifest.audio ? 'yes' : 'no', '| out:', outDir);
