@@ -105,14 +105,18 @@ function buildStory(man) {
   // ٢ب) رسالة صوتية
   if (man.voice) addScreen(voiceScreen(man.voice));
 
-  // ٣) صور
-  (man.photos || []).forEach((p, i) => {
+  // ٣) صور: كارت فيه جملة، ولما الصورة تجهز وتتقرا الجملة تبان
+  (man.photos || []).forEach((p) => {
     const items = photoItems(p);
     const duo = items.length > 1;
     const s = make('section', 'screen');
     const bubble = p.bubble ? `<div class="bubble">${escapeHTML(p.bubble)}</div>` : '';
     const date = p.date ? `<div class="datepill"><span class="dot"></span>${escapeHTML(p.date)}</div>` : '';
-    const cards = items.map((_, k) => `<div class="photo-card"><div class="ph" id="ph${i}_${k}"></div></div>`).join('');
+    const cards = items.map((it) => {
+      const ar = it.w && it.h ? (it.w / it.h).toFixed(4) : 0.75;
+      const bg = it.lqip ? `background-image:url('${it.lqip}')` : '';
+      return `<div class="photo-card"><div class="ph" style="--ar:${ar};${bg}">${p.line ? `<div class="ph-line"><span>${escapeHTML(p.line)}</span></div>` : ''}</div></div>`;
+    }).join('');
     s.innerHTML = `<div class="photo-screen${duo ? ' duo' : ''}">
         ${bubble}
         ${date}
@@ -120,7 +124,10 @@ function buildStory(man) {
         ${p.caption ? `<p class="caption below">${escapeHTML(p.caption)}</p>` : ''}
       </div>`;
     addScreen(s);
+    setupPhotoScreen(s, p, items);
   });
+
+  state.photosDone = Promise.allSettled(screens.filter((x) => x.__loaded).map((x) => x.__loaded));
 
   // ٤) الختام
   const end = make('section', 'screen');
@@ -136,21 +143,54 @@ function buildStory(man) {
     show(Math.min(firstPhoto, screens.length - 1));
   };
 
-  // تحميل الصور (بعد فك التشفير)
-  (man.photos || []).forEach((p, i) => {
-    photoItems(p).forEach(async (it, k) => {
+}
+
+// كارت الصورة: بلور خفيف + جملة، وبعد ما الصورة تتفك وتتقرا الجملة تبان الصورة ويظهر زر التالي
+function setupPhotoScreen(s, p, items) {
+  const cards = [...s.querySelectorAll('.photo-card')];
+  const starts = [];
+  const loadedList = [];
+  const words = String(p.line || '').trim().split(/\s+/).filter(Boolean).length;
+  const readMs = Math.max(1800, Math.min(6500, 1100 + words * 330));
+  const gates = cards.map((card, k) => {
+    const lineEl = card.querySelector('.ph-line');
+    const it = items[k] || {};
+    let loaded = false, timerDone = false, shown = false, resolveGate;
+    const gate = new Promise((res) => { resolveGate = res; });
+    const reveal = () => {
+      if (shown || !loaded || !timerDone) return;
+      shown = true;
+      card.classList.add('revealed');
+      if (lineEl) lineEl.classList.add('gone');
+      resolveGate();
+    };
+    // دوسة على الكارت بتقصّر وقت القراءة
+    card.addEventListener('click', () => { if (!loaded) return; timerDone = true; reveal(); });
+    starts.push(() => { if (!card.__timer) card.__timer = setTimeout(() => { timerDone = true; reveal(); }, readMs); });
+    const loadedP = (async () => {
       try {
         const url = await assetURL(it);
         state.photoURLs.push(url);
-        const holder = $('#ph' + i + '_' + k);
-        if (holder) {
-          const img = make('img');
-          img.src = url; img.alt = p.caption || ''; img.decoding = 'async';
-          holder.replaceWith(img);
-        }
-      } catch (e) { /* الصورة مش موجودة */ }
-    });
+        const img = make('img');
+        img.alt = p.caption || ''; img.decoding = 'async';
+        await new Promise((res) => { img.onload = res; img.onerror = res; img.src = url; });
+        try { await img.decode(); } catch (e) {}
+        loaded = true;
+        card.appendChild(img);
+        reveal();
+      } catch (e) {
+        loaded = true; shown = true;
+        card.classList.add('failed');
+        if (lineEl) lineEl.classList.add('gone');
+        resolveGate();
+      }
+    })();
+    loadedList.push(loadedP);
+    return gate;
   });
+  s.__gate = Promise.all(gates);
+  s.__startCards = () => starts.forEach((f) => f());
+  s.__loaded = Promise.allSettled(loadedList);
 }
 
 function photoItems(p) {
@@ -168,10 +208,17 @@ function show(i) {
     s.classList.toggle('out', k < i);
   });
   cur = i;
+  const s = screens[i];
   const nextBtn = $('#nextBtn');
-  const isLast = i === screens.length - 1;
-  nextBtn.classList.toggle('hide', isLast);
   nextBtn.innerHTML = 'التالي <span class="arw">←</span>';
+  if (i === screens.length - 1) { nextBtn.classList.add('hide'); return; }
+  if (s.__startCards) s.__startCards();
+  if (s.__gate) {
+    nextBtn.classList.add('hide');
+    s.__gate.then(() => { if (cur === i) nextBtn.classList.remove('hide'); });
+  } else {
+    nextBtn.classList.remove('hide');
+  }
 }
 
 /* ---------- الأغنية ---------- */
@@ -273,16 +320,20 @@ async function setupAudio(man) {
 
   // ملف صوت مشفّر جوه الموقع
   const audio = $('#song');
-  try {
-    const url = await assetURL(man.audio);
-    audio.src = url;
-    audio.volume = 0.85;
-  } catch (e) {
-    title.textContent = 'الأغنية مش موجودة';
-    playBtn.disabled = true;
-    return;
-  }
-  const play = () => audio.play().then(() => setPlaying(true)).catch(() => { setPlaying(false); showHint(true); });
+  let ready = null;
+  const ensure = () => {
+    if (!ready) {
+      ready = assetURL(man.audio)
+        .then((url) => { audio.src = url; audio.volume = 0.85; })
+        .catch(() => { title.textContent = 'الأغنية مش موجودة'; playBtn.disabled = true; throw new Error('song'); });
+    }
+    return ready;
+  };
+  // بنحمّلها في الخلفية بعد ما الصور تخلص، عشان ما تزاحمهاش
+  (state.photosDone || Promise.resolve()).then(() => setTimeout(() => { ensure().catch(() => {}); }, 400));
+  const play = () => ensure().then(() => audio.play())
+    .then(() => { setPlaying(true); showHint(false); })
+    .catch(() => { setPlaying(false); showHint(true); });
   const pause = () => { audio.pause(); setPlaying(false); };
   songPause = pause;
   playBtn.onclick = () => {
@@ -294,7 +345,18 @@ async function setupAudio(man) {
     time.textContent = fmt(audio.currentTime);
   });
   audio.addEventListener('ended', () => setPlaying(false));
-  play();
+  showHint(true);
+  // المتصفحات بتمنع التشغيل التلقائي: أول دوسة في أي حتة بعد الفتح بتشغّل الأغنية
+  let armed = true;
+  const disarm = () => { armed = false; document.removeEventListener('pointerdown', firstTap, true); };
+  function firstTap(e) {
+    if (!armed) return;
+    const t = e.target;
+    if (t && t.closest && (t.closest('.voice-card') || t.closest('#playBtn'))) { disarm(); return; }
+    disarm();
+    if (audio.paused) play();
+  }
+  document.addEventListener('pointerdown', firstTap, true);
 }
 
 /* ---------- الرسالة الصوتية ---------- */

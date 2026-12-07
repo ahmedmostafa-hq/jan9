@@ -10,6 +10,7 @@ if (!srcDir || !outDir) { console.error('usage: node tools/build.mjs <src-dir> <
 const CANONICAL = '09012008';
 const ITER = 600000;
 const plan = JSON.parse(readFileSync(join(srcDir, 'plan.json'), 'utf8'));
+const LQ = existsSync(join(srcDir, 'opt', 'lqip.json')) ? JSON.parse(readFileSync(join(srcDir, 'opt', 'lqip.json'), 'utf8')) : {};
 
 const b64 = (buf) => Buffer.from(buf).toString('base64');
 const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
@@ -52,17 +53,21 @@ for (const p of (plan.photos || [])) {
   const srcs = (p.srcs && p.srcs.length) ? p.srcs : (p.src ? [p.src] : []);
   const items = [];
   for (const rel of srcs) {
-    const src = join(srcDir, rel);
+    const optRel = join('opt', rel);
+    const useRel = existsSync(join(srcDir, optRel)) ? optRel : rel;
+    const src = join(srcDir, useRel);
     if (!existsSync(src)) { console.warn('skip missing photo', rel); continue; }
     const buf = readFileSync(src);
     const out = await enc(key, buf);
     const name = 'a' + (++n) + '.bin';
     writeFileSync(join(outDir, 'data', name), out.ct);
-    items.push({ file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'image/jpeg' });
+    const lm = LQ[rel] || {};
+    items.push({ file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'image/jpeg', lqip: lm.lqip || '', w: lm.w || 0, h: lm.h || 0 });
   }
   if (!items.length) continue;
   manifest.photos.push({
     items,
+    line: p.line || '',
     caption: p.caption || '', date: p.date || '', bubble: p.bubble || '', owner: p.owner || ''
   });
 }
