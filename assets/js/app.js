@@ -45,10 +45,16 @@ async function openWith(password) {
   const man = JSON.parse(new TextDecoder().decode(await dec(key, META.manifestIv, await res.arrayBuffer())));
   return { key, man };
 }
-async function assetURL(item) {
-  const res = await fetch('data/' + item.file, { cache: 'force-cache' });
+async function assetURL(item, reload) {
+  const res = await fetch('data/' + item.file, reload ? { cache: 'reload' } : undefined);
+  if (!res.ok) throw new Error('asset ' + res.status);
   const plain = await dec(state.key, item.iv, await res.arrayBuffer());
   return URL.createObjectURL(new Blob([plain], { type: item.type || 'application/octet-stream' }));
+}
+// لو الملف جاي من كاش قديم مش متفك، بنعيد التحميل من الشبكة مرة واحدة
+async function assetURLSafe(item) {
+  try { return await assetURL(item, false); }
+  catch (e) { return await assetURL(item, true); }
 }
 
 /* ---------- العداد ---------- */
@@ -80,8 +86,7 @@ function buildStory(man) {
   // ١) العداد
   const s1 = make('section', 'screen');
   s1.innerHTML = `<div class="card-soft">
-      <p class="kicker">${man.kicker || 'since 1 july 2025'}</p>
-      <h1 class="counter-title">${man.title || 'وإحنا مع بعض من'}</h1>
+      <h1 class="counter-title">${titleHTML(man)}</h1>
       ${man.name ? `<p class="name-ar">${escapeHTML(man.name)}</p>` : ''}
       <div class="grid4">
         <div class="cell"><b id="cD">٠</b><i>يوم</i></div>
@@ -90,6 +95,7 @@ function buildStory(man) {
         <div class="cell"><b id="cS">٠٠</b><i>ثانية</i></div>
       </div>
       <div class="msrow">و<b id="cMs">٠٠٠</b> جزء من الثانية</div>
+      ${(man.stats || []).length ? `<div class="stats">${man.stats.map((s) => `<span class="stat"><span class="stat-k">${escapeHTML(s.label)}:</span> <span class="stat-v">${escapeHTML(s.value)}</span></span>`).join('')}</div>` : ''}
     </div>`;
   addScreen(s1);
 
@@ -169,19 +175,27 @@ function setupPhotoScreen(s, p, items) {
     starts.push(() => { if (!card.__timer) card.__timer = setTimeout(() => { timerDone = true; reveal(); }, readMs); });
     const loadedP = (async () => {
       try {
-        const url = await assetURL(it);
+        const url = await assetURLSafe(it);
         state.photoURLs.push(url);
         const img = make('img');
-        img.alt = p.caption || ''; img.decoding = 'async';
-        await new Promise((res) => { img.onload = res; img.onerror = res; img.src = url; });
-        try { await img.decode(); } catch (e) {}
-        loaded = true;
+        img.alt = p.caption || '';
+        img.src = url;
         card.appendChild(img);
+        await new Promise((res) => {
+          if (img.complete && img.naturalWidth) return res();
+          img.onload = res; img.onerror = res;
+          setTimeout(res, 8000);
+        });
+        if (!img.naturalWidth) throw new Error('img');
+        loaded = true;
         reveal();
       } catch (e) {
         loaded = true; shown = true;
         card.classList.add('failed');
-        if (lineEl) lineEl.classList.add('gone');
+        const t = lineEl && lineEl.querySelector('span');
+        if (t) t.textContent = 'الصورة مش راضية تتحمل';
+        if (lineEl) lineEl.classList.remove('gone');
+        console.warn('photo failed', it && it.file, e && e.message);
         resolveGate();
       }
     })();
@@ -191,6 +205,14 @@ function setupPhotoScreen(s, p, items) {
   s.__gate = Promise.all(gates);
   s.__startCards = () => starts.forEach((f) => f());
   s.__loaded = Promise.allSettled(loadedList);
+}
+
+function titleHTML(man) {
+  const t = String(man.title || '');
+  const d = String(man.titleDate || '');
+  const safe = escapeHTML(t);
+  if (!d || !t.includes(d)) return safe;
+  return safe.replace(escapeHTML(d), `<span class="title-date">${escapeHTML(d)}</span>`);
 }
 
 function photoItems(p) {

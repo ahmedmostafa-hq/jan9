@@ -1,8 +1,8 @@
 // تشفير محتوى الموقع. بياخد مجلد فيه الصور والأغنية و plan.json ويطلع data/ مشفّرة.
 // الاستخدام: node tools/build.mjs <src-dir> <out-dir>
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, unlinkSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
-import { webcrypto as crypto } from 'node:crypto';
+import { webcrypto as crypto, createHash } from 'node:crypto';
 
 const [, , srcDir, outDir] = process.argv;
 if (!srcDir || !outDir) { console.error('usage: node tools/build.mjs <src-dir> <out-dir>'); process.exit(1); }
@@ -13,6 +13,7 @@ const plan = JSON.parse(readFileSync(join(srcDir, 'plan.json'), 'utf8'));
 const LQ = existsSync(join(srcDir, 'opt', 'lqip.json')) ? JSON.parse(readFileSync(join(srcDir, 'opt', 'lqip.json'), 'utf8')) : {};
 
 const b64 = (buf) => Buffer.from(buf).toString('base64');
+const hname = (buf) => 'p' + createHash('sha256').update(Buffer.from(buf)).digest('hex').slice(0, 16) + '.bin';
 const rnd = (n) => crypto.getRandomValues(new Uint8Array(n));
 
 async function keyFrom(password, salt) {
@@ -32,6 +33,8 @@ const salt = rnd(16);
 const key = await keyFrom(CANONICAL, salt);
 mkdirSync(outDir, { recursive: true });
 mkdirSync(join(outDir, 'data'), { recursive: true });
+// نمسح الملفات القديمة: كل ملف اسمه من محتواه، فمفيش اسم بيتكرر بقيم مختلفة
+for (const f of readdirSync(join(outDir, 'data'))) { if (f.endsWith('.bin')) unlinkSync(join(outDir, 'data', f)); }
 
 const check = await enc(key, new TextEncoder().encode('ok'));
 const manifest = {
@@ -40,6 +43,8 @@ const manifest = {
   title: plan.title || '',
   messages: plan.messages || [],
   name: plan.name || '',
+  stats: [],
+  titleDate: plan.titleDate || '',
   nameLatin: plan.nameLatin || '',
   voice: null,
   closing: plan.closing || [],
@@ -59,7 +64,7 @@ for (const p of (plan.photos || [])) {
     if (!existsSync(src)) { console.warn('skip missing photo', rel); continue; }
     const buf = readFileSync(src);
     const out = await enc(key, buf);
-    const name = 'a' + (++n) + '.bin';
+    const name = hname(out.ct);
     writeFileSync(join(outDir, 'data', name), out.ct);
     const lm = LQ[rel] || {};
     items.push({ file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'image/jpeg', lqip: lm.lqip || '', w: lm.w || 0, h: lm.h || 0 });
@@ -76,7 +81,7 @@ if (plan.audio && plan.audio.src && existsSync(join(srcDir, plan.audio.src))) {
   const src = join(srcDir, plan.audio.src);
   const buf = readFileSync(src);
   const out = await enc(key, buf);
-  const name = 'a' + (++n) + '.bin';
+  const name = hname(out.ct);
   writeFileSync(join(outDir, 'data', name), out.ct);
   manifest.audio = { mode: 'file', file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', title: plan.audio.title || '' };
   console.log('audio file:', basename(src), (buf.length / 1048576).toFixed(2) + 'MB');
@@ -89,12 +94,14 @@ if (plan.voice && plan.voice.src && existsSync(join(srcDir, plan.voice.src))) {
   const src = join(srcDir, plan.voice.src);
   const buf = readFileSync(src);
   const out = await enc(key, buf);
-  const name = 'a' + (++n) + '.bin';
+  const name = hname(out.ct);
   writeFileSync(join(outDir, 'data', name), out.ct);
   manifest.voice = { file: name, iv: out.iv, type: MIME[extname(src).toLowerCase()] || 'audio/mpeg', caption: plan.voice.caption || '' };
   console.log('voice:', basename(src), (buf.length / 1024).toFixed(0) + 'KB');
 }
 
+manifest.stats = plan.stats || [];
+manifest.titleDate = plan.titleDate || '';
 const manOut = await enc(key, new TextEncoder().encode(JSON.stringify(manifest)));
 writeFileSync(join(outDir, 'data', 'm.bin'), manOut.ct);
 writeFileSync(join(outDir, 'data', 'meta.json'), JSON.stringify({
