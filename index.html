@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0b12">
+<meta name="robots" content="noindex, nofollow">
+<title>.</title>
+<link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+
+<!-- شاشة القفل: دي الحاجة الوحيدة المكشوفة -->
+<div id="lock" class="lock">
+  <div class="lock-glow" aria-hidden="true"></div>
+  <div class="lock-card">
+    <div class="lock-badge" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="10" width="16" height="10" rx="3"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10"/><circle cx="12" cy="15" r="1.4"/>
+      </svg>
+    </div>
+    <h1 class="lock-title">المكان ده مقفول</h1>
+    <p class="lock-sub">اكتبي تاريخ ميلادي عشان تفتحي</p>
+    <form id="lockForm" autocomplete="off">
+      <input id="pw" class="lock-input" type="password" inputmode="numeric" enterkeyhint="go"
+             autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="• • • • • • • •" aria-label="كلمة السر">
+      <button id="go" class="lock-btn" type="submit">افتح</button>
+    </form>
+    <p id="err" class="lock-err" hidden>مش دي، جرّبي تاني</p>
+  </div>
+  <p class="lock-foot">لو نسيتي، اسأليني</p>
+</div>
+
+<!-- الموقع نفسه: مفيش أي حاجة منه في الـ HTML، كله بيتفك من المشفّر -->
+<main id="app" class="app" hidden>
+  <section class="hero">
+    <p class="kicker" id="kicker">من ١ يوليو ٢٠٢٥</p>
+    <h1 class="hero-title" id="heroTitle">وإحنا مع بعض من</h1>
+    <div class="counter" role="timer" aria-live="off">
+      <div class="unit"><span class="num" id="cD">٠</span><em>يوم</em></div>
+      <div class="unit"><span class="num" id="cH">٠٠</span><em>ساعة</em></div>
+      <div class="unit"><span class="num" id="cM">٠٠</span><em>دقيقة</em></div>
+      <div class="unit"><span class="num" id="cS">٠٠</span><em>ثانية</em></div>
+    </div>
+    <div class="msline">و<span class="num ms" id="cMs">٠٠٠</span> جزء من الثانية</div>
+    <div class="scroll-hint" aria-hidden="true"><span></span></div>
+  </section>
+
+  <section class="section gallery-wrap">
+    <h2 class="section-title" id="galleryTitle">لحظات</h2>
+    <div class="gallery" id="gallery"></div>
+  </section>
+
+  <section class="section letter-wrap">
+    <div class="letter" id="letter"></div>
+  </section>
+
+  <footer class="foot">
+    <span id="footNote"></span>
+  </footer>
+</main>
+
+<button id="musicBtn" class="music" hidden aria-label="تشغيل الأغنية">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>
+  </svg>
+</button>
+<audio id="song" loop preload="none"></audio>
+
+<script type="module" src="assets/js/app.js"></script>
+</body>
+</html>

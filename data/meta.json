@@ -1,0 +1,12 @@
+{
+ "v": 1,
+ "kdf": "PBKDF2",
+ "hash": "SHA-256",
+ "iter": 310000,
+ "salt": "ByP2X71TPpqykH7/Q6XplA==",
+ "check": {
+  "iv": "RrUKOyoXDh+pUWWK",
+  "ct": "YnKiuMS+Fpelk39g9wMrV27H"
+ },
+ "manifestIv": "oN82/vh8YfJRy2vs"
+}
