@@ -124,6 +124,10 @@ const html = readFileSync(join(outDir, 'index.html'), 'utf8')
   .replace(/assets\/js\/app[^"']*\.js/g, 'assets/js/' + jsOut)
   .replace(/assets\/css\/site[^"']*\.css/g, 'assets/css/' + cssOut);
 writeFileSync(join(outDir, 'index.html'), html);
+// مدخل تاني بمسار جديد: الرابط ده مستحيل يجي من كاش قديم
+mkdirSync(join(outDir, 'open'), { recursive: true });
+if (!html.includes('<head>')) throw new Error('no <head> in index.html');
+writeFileSync(join(outDir, 'open', 'index.html'), html.replace('<head>', '<head>\n  <base href="../">'));
 console.log('assets:', jsOut, cssOut);
 
 console.log('photos:', manifest.photos.length, '| audio:', manifest.audio ? 'yes' : 'no', '| out:', outDir);

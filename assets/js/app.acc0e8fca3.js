@@ -356,11 +356,20 @@ async function setupAudio(man) {
     }
     return ready;
   };
-  // بنحمّلها في الخلفية بعد ما الصور تخلص، عشان ما تزاحمهاش
-  (state.photosDone || Promise.resolve()).then(() => setTimeout(() => { ensure().catch(() => {}); }, 400));
-  const play = () => ensure().then(() => audio.play())
-    .then(() => { setPlaying(true); showHint(false); })
-    .catch(() => { setPlaying(false); showHint(true); });
+  // بنفكّها في الخلفية على طول، عشان وقت الدوسة تكون جاهزة (iOS بترفض play بعد انتظار)
+  let pendingPlay = false;
+  setTimeout(() => { ensure().catch(() => {}); }, 800);
+  const play = () => {
+    if (audio.src) {
+      const pr = audio.play();
+      if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); })
+        .catch((e) => { setPlaying(false); showHint(true); console.warn('song play blocked', e && e.name); });
+      return true;
+    }
+    pendingPlay = true;
+    ensure().then(() => { if (pendingPlay) { pendingPlay = false; play(); } }).catch(() => {});
+    return false;
+  };
   const pause = () => { audio.pause(); setPlaying(false); };
   songPause = pause;
   playBtn.onclick = () => {
