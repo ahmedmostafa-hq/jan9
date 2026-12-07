@@ -112,4 +112,18 @@ writeFileSync(join(outDir, 'data', 'meta.json'), JSON.stringify({
   manifestIv: manOut.iv
 }, null, 1));
 
+// أسماء الأصول مُهشّرة: كل بناء بيجيب اسم جديد، فالكاش ما بيخلطش نسخة قديمة مع جديدة
+const assetHash = (p) => createHash('sha256').update(readFileSync(join(outDir, p))).digest('hex').slice(0, 10);
+const jsH = assetHash('assets/js/app.js'), cssH = assetHash('assets/css/site.css');
+const jsOut = `app.${jsH}.js`, cssOut = `site.${cssH}.css`;
+for (const f of readdirSync(join(outDir, 'assets', 'js'))) { if (/^app\.[0-9a-f]{10}\.js$/.test(f) && f !== jsOut) unlinkSync(join(outDir, 'assets', 'js', f)); }
+for (const f of readdirSync(join(outDir, 'assets', 'css'))) { if (/^site\.[0-9a-f]{10}\.css$/.test(f) && f !== cssOut) unlinkSync(join(outDir, 'assets', 'css', f)); }
+writeFileSync(join(outDir, 'assets', 'js', jsOut), readFileSync(join(outDir, 'assets', 'js', 'app.js')));
+writeFileSync(join(outDir, 'assets', 'css', cssOut), readFileSync(join(outDir, 'assets', 'css', 'site.css')));
+const html = readFileSync(join(outDir, 'index.html'), 'utf8')
+  .replace(/assets\/js\/app[^"']*\.js/g, 'assets/js/' + jsOut)
+  .replace(/assets\/css\/site[^"']*\.css/g, 'assets/css/' + cssOut);
+writeFileSync(join(outDir, 'index.html'), html);
+console.log('assets:', jsOut, cssOut);
+
 console.log('photos:', manifest.photos.length, '| audio:', manifest.audio ? 'yes' : 'no', '| out:', outDir);
