@@ -338,20 +338,25 @@ async function setupAudio(man) {
   // مقطعين من الأغنية: الأول يبدأ لوحده، والتاني بيتفك ويستنى في السكوت،
   // ولما الأول يخلص التاني يبدأ فورًا، وبعدها يرجع للأول — والشريط بيقاس على الاتنين مع بعض
   const clips = man.audio.mode === 'clips' ? (man.audio.clips || []) : [man.audio];
-  const els = [document.querySelector('#song'), make('audio')];
-  els[1].preload = 'auto';
+  const els = clips.map((c, i) => {
+    if (i === 0) return document.querySelector('#song');
+    const a = make('audio');
+    a.preload = 'auto';
+    document.body.appendChild(a);
+    return a;
+  });
+  const single = els.length === 1;
   els[0].preload = 'auto';
-  els[0].loop = false; els[1].loop = false;
-  document.body.appendChild(els[1]);
+  els.forEach((el) => { el.loop = single; });
   // بنسلّح العنصر بصوت ساكت صغير من الأول: أول دوسة بتشغّله جوه الدوسة نفسها
   const SILENT = 'data:audio/wav;base64,UklGRqQCAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YYACAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
   els[0].src = SILENT;
   els[0].load();
-  const urls = [], durs = [0, 0];
+  const urls = [], durs = els.map(() => 0);
   let idx = 0, loading = null, pendingPlay = false;
   const DUR = 30;
-  const total = () => (durs[0] || DUR) + (durs[1] || DUR);
-  const elapsed = () => (idx === 0 ? 0 : (durs[0] || DUR)) + (els[idx].currentTime || 0);
+  const total = () => durs.reduce((s, d) => s + (d || DUR), 0);
+  const elapsed = () => durs.slice(0, idx).reduce((s, d) => s + (d || DUR), 0) + (els[idx].currentTime || 0);
   const ensure = () => {
     if (!loading) {
       loading = Promise.all(clips.map((c, i) => assetURLSafe(c, 'audio/mpeg').then((u) => {
@@ -396,7 +401,8 @@ async function setupAudio(man) {
   };
   // آخر مقطع → نقلب على التاني فورًا، ومن غير أي فاصل تحميل
   els.forEach((el) => el.addEventListener('ended', () => {
-    idx = 1 - idx;
+    if (single) { el.currentTime = 0; const p = el.play(); if (p && p.catch) p.catch(() => {}); return; }
+    idx = (idx + 1) % els.length;
     els[idx].currentTime = 0;
     const pr = els[idx].play();
     if (pr && pr.then) pr.then(() => { setPlaying(true); showHint(false); }).catch((e) => fail(e));
