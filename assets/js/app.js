@@ -648,7 +648,7 @@ boot();
 
 /* ===================== الشات ===================== */
 // نسخة البناء: بتتغير مع كل تعديل فالمدخل بياخد اسم جديد ومحدش يشوف نسخة قديمة من الكاش
-const BUILD = 'chat-7';
+const BUILD = 'chat-8';
 // قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
 // بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
 const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
@@ -937,8 +937,10 @@ async function peopleView() {
     const li = make('li');
     li.innerHTML = `<span class="av">${escapeHTML((p.name || '?').trim().slice(0, 1))}</span>
       <span class="pn">${escapeHTML(p.name)}</span>
-      <span class="pst${st.on ? ' on' : ''}${st.typ ? ' typ' : ''}">${st.on ? '<span class="dot"></span>' : ''}${escapeHTML(st.txt)}</span>`;
+      <span class="pst${st.on ? ' on' : ''}${st.typ ? ' typ' : ''}">${st.on ? '<span class="dot"></span>' : ''}${escapeHTML(st.txt)}</span>
+      <button class="row-more" type="button" aria-label="خيارات">⋮</button>`;
     li.onclick = () => openThread(p).catch((e) => toast(e.message || 'مش قادر أفتح الشات'));
+    li.querySelector('.row-more').onclick = (ev) => { ev.stopPropagation(); personMenu(p, ev.currentTarget); };
     list.appendChild(li);
   });
   body.innerHTML = '';
@@ -1012,7 +1014,7 @@ async function headCheck() {
   try {
     const r = await api('chat_messages?select=id&conversation_id=eq.' + chat.conv + '&order=created_at.desc&limit=1');
     const top = (r && r[0] && r[0].id) || '';
-    if (top && top !== chat.head) await refreshThread(false);
+    if (top !== chat.head) await refreshThread(false);
   } catch (e) {}
 }
 
@@ -1042,6 +1044,10 @@ function renderThread() {
   const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 70;
   const ids = [...chat.msgs.keys()];
   t.innerHTML = '';
+  if (!ids.length) {
+    t.appendChild(make('div', 'chat-empty', 'مفيش رسايل هنا دلوقتي.<br>اكتب أول كلمة.'));
+    return;
+  }
   ids.forEach((id) => t.appendChild(bubble(chat.msgs.get(id))));
   if (atBottom || ids.length <= 2) sc.scrollTop = sc.scrollHeight;
 }
@@ -1543,7 +1549,8 @@ function openMenu() {
   if (old) { old.remove(); return; }
   const m = make('div', 'chat-menu');
   if (chat.conv) {
-    m.innerHTML = `<button type="button" data-m="clear" class="danger">حذف الشات من عندي</button>
+    m.innerHTML = `<button type="button" data-m="clearall" class="danger">مسح الشات للطرفين</button>
+      <button type="button" data-m="clear" class="danger">حذف الشات من عندي</button>
       <button type="button" data-m="close">رجوع لقائمة الناس</button>`;
   } else {
     m.innerHTML = `<button type="button" data-m="out" class="danger">خروج من الشات</button>
@@ -1555,6 +1562,7 @@ function openMenu() {
     const b = e.target.closest('[data-m]');
     if (!b) return;
     close();
+    if (b.dataset.m === 'clearall') clearBothAsk(chat.peer);
     if (b.dataset.m === 'clear') { if (confirm('هيتحذف الشات من عندك إنت بس، وهي هتفضل شايفة نسختها. تمام؟')) await clearMyChat(); }
     if (b.dataset.m === 'close') closeThread();
     if (b.dataset.m === 'back') backToChoice();
@@ -1568,6 +1576,74 @@ function openMenu() {
   setTimeout(() => document.addEventListener('click', function h(ev) {
     if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('click', h); }
   }), 0);
+}
+
+/* ---------- مسح الشات للطرفين ---------- */
+function personMenu(peer, btn) {
+  const old = document.querySelector('.chat-menu');
+  if (old) old.remove();
+  const root = document.querySelector('#chat');
+  const m = make('div', 'chat-menu');
+  m.innerHTML = `<button type="button" data-m="open">افتح الشات</button>
+    <button type="button" data-m="clear" class="danger">مسح الشات للطرفين</button>`;
+  const rr = root.getBoundingClientRect();
+  const br = btn.getBoundingClientRect();
+  m.style.top = Math.round(br.bottom - rr.top + 6) + 'px';
+  m.style.left = Math.round(Math.max(8, Math.min(br.right - rr.left - 216, rr.width - 226))) + 'px';
+  root.appendChild(m);
+  m.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-m]');
+    if (!b) return;
+    m.remove();
+    if (b.dataset.m === 'open') openThread(peer).catch((err) => toast(err.message || 'مش قادر أفتح الشات'));
+    if (b.dataset.m === 'clear') clearBothAsk(peer);
+  });
+  setTimeout(() => document.addEventListener('click', function h(ev) {
+    if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('click', h); }
+  }), 0);
+}
+
+// تأكيد بكلمة مكتوبة: مفيش مسح بالغلط
+function clearBothAsk(peer) {
+  if (!peer) return;
+  const old = document.querySelector('.sheet-back');
+  if (old) old.remove();
+  const back = make('div', 'sheet-back');
+  back.innerHTML = `<div class="sheet">
+      <h3>مسح الشات كله للطرفين؟</h3>
+      <p>هيتحذف كل الكلام والصور والفيديوهات والرسايل الصوتية والريأكشنز عندك وعند <b>${escapeHTML(peer.name || 'الطرف التاني')}</b>.</p>
+      <p class="warn">مفيش رجوع بعد كده.</p>
+      <p>عشان تتأكد، اكتب كلمة <b>مسح</b> تحت.</p>
+      <input id="clrWord" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="مسح">
+      <div class="row"><button type="button" id="clrNo">إلغاء</button><button type="button" class="go" id="clrYes" disabled>امسح للطرفين</button></div>
+    </div>`;
+  document.body.appendChild(back);
+  const inp = back.querySelector('#clrWord'), yes = back.querySelector('#clrYes');
+  const close = () => back.remove();
+  back.querySelector('#clrNo').onclick = close;
+  back.addEventListener('click', (e) => { if (e.target === back) close(); });
+  inp.addEventListener('input', () => { yes.disabled = inp.value.trim() !== 'مسح'; });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !yes.disabled) yes.click(); });
+  yes.onclick = async () => {
+    if (yes.disabled) return;
+    yes.disabled = true;
+    yes.textContent = 'بيمسح…';
+    try {
+      await rpc('chat_clear_both', { p_other: peer.id });
+      close();
+      chat.blobs.forEach((u) => { try { URL.revokeObjectURL(u); } catch (e) {} });
+      chat.blobs = new Map();
+      chat.msgs = new Map();
+      chat.head = '';
+      if (chat.conv) renderThread(); else peopleView().catch(() => {});
+      toast('اتمسح الشات للطرفين');
+    } catch (e) {
+      yes.disabled = false;
+      yes.textContent = 'امسح للطرفين';
+      toast('مش راضي يمسح: ' + (e.message || ''));
+    }
+  };
+  setTimeout(() => inp.focus(), 60);
 }
 
 function chatPause() {

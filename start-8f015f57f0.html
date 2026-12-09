@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fdf6ec">
+<meta name="robots" content="noindex, nofollow">
+<title>.</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/site.816607b306.css">
+</head>
+<body>
+
+<canvas id="hearts" aria-hidden="true"></canvas>
+
+<!-- ============ شاشة القفل: المكشوف الوحيد ============ -->
+<div id="lock" class="screen lock active">
+  <div class="lock-inner">
+    <div class="envelope" aria-hidden="true">
+      <div class="env-paper">
+        <div class="env-stamp">♥</div>
+        <div class="env-lines">
+          <span class="love">LOVE</span>
+          <span class="everything">my everything <i>♥</i></span>
+        </div>
+      </div>
+      <div class="env-pocket"></div>
+      <div class="env-flap"></div>
+    </div>
+
+    <div class="lock-box">
+      <div class="glyph" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4.5" y="10.5" width="15" height="9.5" rx="2.6"/><path d="M8.4 10.5V7.8a3.6 3.6 0 0 1 7.2 0v2.7"/><circle cx="12" cy="15.2" r="1.1" fill="currentColor" stroke="none"/>
+        </svg>
+      </div>
+      <p class="hint" id="lockHint">ENTER THE SECRET WORD</p>
+      <form id="lockForm" autocomplete="off">
+        <input id="pw" class="field" type="password" inputmode="numeric" enterkeyhint="go"
+               autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="• • • • • •" aria-label="كلمة السر">
+        <button id="go" class="btn-red" type="submit">Unlock <span class="arw">→</span></button>
+      </form>
+      <p id="err" class="err" hidden>مش دي، جرّبي تاني</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ الاختيار: الصور ولا الشات ============ -->
+<div id="choice" class="screen choice">
+  <div class="choice-inner">
+    <p class="choice-kicker">بعد ما فتحتي القلب</p>
+    <button id="goPhotos" class="choice-card" type="button">
+      <span class="choice-ic">&#9829;</span>
+      <span class="choice-t">الصور</span>
+      <span class="choice-s">حكايتنا من الأول لحد دلوقتي</span>
+    </button>
+    <button id="goChat" class="choice-card" type="button">
+      <span class="choice-ic">&#128172;</span>
+      <span class="choice-t">الشات</span>
+      <span class="choice-s">كلام بينا، دلوقتي</span>
+    </button>
+  </div>
+</div>
+
+<!-- ============ الشات ============ -->
+<div id="chat" class="chat" hidden></div>
+
+<!-- ============ القصة ============ -->
+<button id="switchBtn" class="switch-btn" type="button" aria-label="رجوع" hidden>&#8617;</button>
+<main id="story" hidden>
+  <div id="screens" class="screens"></div>
+  <button id="nextBtn" class="pill next" type="button">التالي <span class="arw">←</span></button>
+</main>
+
+<!-- ============ شريط الأغنية ============ -->
+<div id="musicbar" class="music" hidden>
+  <div class="cover" id="cover"><span>♪</span></div>
+  <button id="playBtn" class="play" type="button" aria-label="تشغيل/إيقاف">
+    <svg class="ic-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
+    <svg class="ic-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.6" height="14" rx="1.2"/><rect x="13.4" y="5" width="3.6" height="14" rx="1.2"/></svg>
+  </button>
+  <div class="meta">
+    <div class="title" id="trackTitle">الأغنية</div>
+    <div class="bar"><span id="prog"></span></div>
+    <div class="track-hint" id="trackHint" hidden>دوسي في أي حتة والأغنية تشتغل</div>
+  </div>
+  <div class="time" id="trackTime">0:00</div>
+</div>
+<audio id="song" loop preload="auto"></audio>
+
+<script type="module" src="assets/js/app.8f015f57f0.js"></script>
+</body>
+</html>

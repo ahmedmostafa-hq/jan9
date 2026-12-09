@@ -430,3 +430,38 @@ body {
 .react-grid .rg.on { background: var(--blush); }
 .react-del { margin-top: 6px; width: 100%; padding: 8px; border-radius: 12px; border: 1px solid var(--line); background: #fff; font: inherit; font-size: 13px; color: var(--red); cursor: pointer; }
 .bub .t { opacity: .85; }
+
+/* ---------- مسح الشات للطرفين ---------- */
+.people .row-more {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid var(--line); background: #fff; color: var(--ink-soft);
+  font-size: 15px; line-height: 1; cursor: pointer; padding: 0;
+}
+.sheet-back {
+  position: fixed; inset: 0; z-index: 30;
+  background: rgba(59,42,36,.38);
+  display: grid; place-items: end center;
+}
+.sheet {
+  width: 100%; max-width: 460px; background: var(--card);
+  border: 1px solid var(--line); border-radius: 22px 22px 0 0;
+  padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
+  box-shadow: var(--shadow);
+}
+.sheet h3 { margin: 0 0 8px; font-family: var(--arabic); font-size: 19px; color: var(--ink); }
+.sheet p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.8; color: var(--ink-soft); }
+.sheet p.warn { color: var(--red-deep); font-weight: 700; }
+.sheet input {
+  width: 100%; padding: 11px 13px; border-radius: 14px; border: 1px solid var(--line);
+  background: #fff; font: inherit; font-size: 15px; font-family: var(--arabic);
+  text-align: center; color: var(--ink);
+}
+.sheet input:focus { outline: 2px solid rgba(192,57,43,.25); outline-offset: 1px; }
+.sheet .row { display: flex; gap: 8px; margin-top: 12px; }
+.sheet .row button {
+  flex: 1 1 0; padding: 12px; border-radius: 14px; border: 1px solid var(--line);
+  background: #fff; font: inherit; font-size: 15px; font-family: var(--arabic);
+  color: var(--ink); cursor: pointer;
+}
+.sheet .row button.go { background: var(--red); border-color: var(--red); color: #fff; }
+.sheet .row button.go:disabled { opacity: .45; cursor: default; }
