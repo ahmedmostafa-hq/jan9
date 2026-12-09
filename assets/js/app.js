@@ -31,7 +31,7 @@ async function deriveKey(password) {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt: b64ToBytes(META.salt), iterations: META.iter, hash: META.hash || 'SHA-256' },
-    base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
   );
 }
 const dec = (key, ivB64, buf) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(ivB64) }, key, buf);
@@ -240,6 +240,7 @@ function show(i) {
 
 /* ---------- الأغنية ---------- */
 let songPause = () => {};    // إيقاف الأغنية من أي مكان
+let songResume = () => {};   // تشغيلها تاني من أي مكان
 let pauseVoice = () => {};   // إيقاف الرسالة الصوتية من أي مكان
 
 function setCover(url) {
@@ -310,7 +311,7 @@ async function setupAudio(man) {
       });
       const play = () => { try { player.playVideo(); } catch (e) {} };
       const pause = () => { try { player.pauseVideo(); } catch (e) {} setPlaying(false); };
-      songPause = pause;
+      songPause = pause; songResume = play;
       const tryPlay = () => {
         if (!ready) { wantPlay = true; return; }
         wantPlay = true;
@@ -394,7 +395,7 @@ async function setupAudio(man) {
     return false;
   };
   const pause = () => { els.forEach((el) => el.pause()); setPlaying(false); };
-  songPause = pause;
+  songPause = pause; songResume = play;
   playBtn.onclick = () => {
     if (els[idx].paused) { pauseVoice(); play(); }
     else pause();
@@ -545,15 +546,50 @@ async function unlock(password) {
   if (!out) return false;
   state.key = out.key; state.man = out.man;
   const lock = $('#lock');
-  buildStory(out.man);
-  $('#story').hidden = false;
-  show(0);
-  startCounter(out.man.since);
-  setupAudio(out.man);
-  setupVoices(out.man);
+  $('#story').hidden = true;
+  $('#choice').classList.add('active');
   lock.classList.add('out');
   setTimeout(() => { lock.classList.remove('active'); lock.style.display = 'none'; }, 560);
   return true;
+}
+
+/* ---------- الاختيار بين الصور والشات ---------- */
+function enterPhotos() {
+  if (!state.storyBuilt) {
+    state.storyBuilt = true;
+    buildStory(state.man);
+    startCounter(state.man.since);
+    setupAudio(state.man);
+    setupVoices(state.man);
+  }
+  $('#choice').classList.remove('active');
+  $('#chat').hidden = true;
+  $('#story').hidden = false;
+  $('#musicbar').hidden = false;
+  $('#switchBtn').hidden = false;
+  show(0);
+  if (state.songPaused) { state.songPaused = false; songResume(); }
+}
+
+function enterChat() {
+  const bar = $('#musicbar');
+  if (bar && bar.classList.contains('playing')) { state.songPaused = true; songPause(); }
+  if (bar) bar.hidden = true;
+  $('#switchBtn').hidden = true;
+  $('#choice').classList.remove('active');
+  $('#story').hidden = true;
+  $('#chat').hidden = false;
+  chatStart();
+}
+
+function backToChoice() {
+  chatPause();
+  $('#chat').hidden = true;
+  $('#chat').innerHTML = '';
+  $('#story').hidden = true;
+  $('#musicbar').hidden = true;
+  $('#switchBtn').hidden = true;
+  $('#choice').classList.add('active');
 }
 
 function bindNav() {
@@ -577,6 +613,9 @@ function bindNav() {
 async function boot() {
   startHearts();
   bindNav();
+  $('#goPhotos').onclick = () => enterPhotos();
+  $('#goChat').onclick = () => enterChat();
+  $('#switchBtn').onclick = () => backToChoice();
   try { await loadMeta(); } catch (e) {
     const err = $('#err'); err.hidden = false; err.textContent = 'الملف لسه مش جاهز';
     $('#go').disabled = true;
@@ -606,3 +645,473 @@ async function boot() {
 }
 
 boot();
+
+/* ---------- قائمة الناس ---------- */
+async function peopleView() {
+  setHead('الشات', 'أنا: ' + (chat.me ? chat.me.name : ''), false);
+  const body = $('#chatBody');
+  body.innerHTML = '<div class="chat-empty">بنجيب الناس…</div>';
+  try {
+    await loadPresence();
+    const rows = await api('chat_profiles?select=id,name&order=name.asc');
+    chat.people = (rows || []).filter((p) => p.id !== chat.sess.user.id);
+  } catch (e) {
+    body.innerHTML = '<div class="chat-empty">مش قادر أوصل للشات دلوقتي.<br>' + escapeHTML(String(e && e.message || e)) + '</div>';
+    return;
+  }
+  if (!chat.people.length) {
+    body.innerHTML = '<div class="chat-empty">مفيش حد تاني مسجل لسه.<br>ابعت اللينك وكلمة السر، وأول ما تعمل حساب هتلاقيها هنا.</div>';
+    return;
+  }
+  const list = make('ul', 'people');
+  chat.people.forEach((p) => {
+    const st = peerState(p.id);
+    const li = make('li');
+    li.innerHTML = `<span class="av">${escapeHTML((p.name || '?').trim().slice(0, 1))}</span>
+      <span class="pn">${escapeHTML(p.name)}</span>
+      <span class="pst${st.on ? ' on' : ''}${st.typ ? ' typ' : ''}">${st.on ? '<span class="dot"></span>' : ''}${escapeHTML(st.txt)}</span>`;
+    li.onclick = () => openThread(p).catch((e) => toast(e.message || 'مش قادر أفتح الشات'));
+    list.appendChild(li);
+  });
+  body.innerHTML = '';
+  body.appendChild(list);
+  clearInterval(chat.timer);
+  chat.timer = setInterval(async () => {
+    if (chat.conv) return;
+    await loadPresence();
+    document.querySelectorAll('.people li').forEach((li, i) => {
+      const p = chat.people[i];
+      if (!p) return;
+      const st = peerState(p.id);
+      const s = li.querySelector('.pst');
+      if (s) { s.textContent = (st.on ? '' : '') + st.txt; s.className = 'pst' + (st.on ? ' on' : '') + (st.typ ? ' typ' : ''); if (st.on) s.insertAdjacentHTML('afterbegin', '<span class="dot"></span>'); }
+    });
+  }, 6000);
+}
+
+/* ---------- المحادثة ---------- */
+async function openThread(peer) {
+  const sg = document.querySelector('.stick-grid'); if (sg) sg.remove();
+  chat.peer = peer;
+  chat.msgs = new Map();
+  chat.blobs = new Map();
+  const cid = await rpc('chat_open', { p_other: peer.id });
+  chat.conv = cid;
+  const body = $('#chatBody');
+  body.innerHTML = '<div class="thread" id="thread"></div>';
+  const root = $('#chat');
+  const stale = root.querySelector('.composer');
+  if (stale) stale.remove();
+  root.insertAdjacentHTML('beforeend', `<div class="composer" id="composer">
+      <button id="btnSticker" type="button" aria-label="ستيكر">🙂</button>
+      <button id="btnAttach" type="button" aria-label="صورة أو فيديو">＋</button>
+      <input id="filePick" type="file" accept="image/*,video/*" hidden>
+      <textarea id="msgIn" rows="1" placeholder="اكتب…"></textarea>
+      <button id="btnMic" type="button" aria-label="رسالة صوتية">🎤</button>
+      <button class="send" id="btnSend" type="button">إرسال</button>
+    </div>`);
+  bindComposer();
+  $('#chatBack').onclick = () => closeThread();
+  await refreshThread(true);
+  clearInterval(chat.timer);
+  chat.timer = setInterval(() => { refreshThread(false).catch(() => {}); }, 3000);
+}
+
+function closeThread() {
+  chat.conv = null; chat.peer = null;
+  clearInterval(chat.timer); chat.timer = 0;
+  if (chat.rec) stopRecord(true);
+  const c = document.querySelector('.composer');
+  if (c) c.remove();
+  const g = document.querySelector('.stick-grid');
+  if (g) g.remove();
+  peopleView().catch(() => {});
+}
+
+async function refreshThread(force) {
+  if (!chat.conv) return;
+  const rows = await api('chat_messages?select=id,conversation_id,sender,kind,body,sticker,media_path,media_mime,media_w,media_h,media_size,duration_ms,created_at,edited_at,deleted_at&conversation_id=eq.' + chat.conv + '&order=created_at.desc&limit=80');
+  const list = (rows || []).slice().reverse();
+  let changed = force || list.length !== chat.msgs.size;
+  const next = new Map();
+  list.forEach((m) => {
+    const prev = chat.msgs.get(m.id);
+    if (!prev || prev.body !== m.body || prev.deleted_at !== m.deleted_at || prev.edited_at !== m.edited_at) changed = true;
+    next.set(m.id, m);
+  });
+  chat.msgs = next;
+  await loadPresence();
+  const st = peerState(chat.peer.id);
+  setHead(chat.peer.name, st.txt, st.on);
+  if (changed) renderThread();
+}
+
+function renderThread() {
+  const t = $('#thread');
+  const sc = $('#chatBody');
+  if (!t || !sc) return;
+  const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 70;
+  const ids = [...chat.msgs.keys()];
+  t.innerHTML = '';
+  ids.forEach((id) => t.appendChild(bubble(chat.msgs.get(id))));
+  if (atBottom || ids.length <= 2) sc.scrollTop = sc.scrollHeight;
+}
+
+function bubble(m) {
+  const mine = m.sender === chat.sess.user.id;
+  const el = make('div', 'bub ' + (mine ? 'mine' : 'peer'));
+  el.dataset.id = m.id;
+  if (m.deleted_at) {
+    el.classList.add('dead');
+    el.textContent = mine ? 'حذفت الرسالة' : 'اتحذفت الرسالة';
+    return el;
+  }
+  const body = make('div', 'b-body');
+  el.appendChild(body);
+
+  if (m.kind === 'text') {
+    body.textContent = '…';
+    decText(m.body).then((txt) => { body.textContent = txt; }).catch(() => { body.textContent = 'مش قادر أقرا الرسالة'; });
+  } else if (m.kind === 'sticker') {
+    body.innerHTML = `<span class="stick">${escapeHTML(m.sticker || '❤️')}</span>`;
+  } else if (m.kind === 'voice') {
+    body.appendChild(voiceBubble(m));
+  } else {
+    body.innerHTML = '<span class="media-load">بيفتح…</span>';
+    mediaBubble(m, body);
+  }
+
+  const meta = make('div', 't', shortTime(m.created_at) + (m.edited_at ? ' · <i class="edited">اتعدلت</i>' : ''));
+  el.appendChild(meta);
+
+  if (mine) {
+    const acts = make('div', 'acts', '<button type="button" data-a="edit">تعديل</button><button type="button" class="danger" data-a="del">حذف</button>');
+    el.appendChild(acts);
+    el.addEventListener('click', (e) => {
+      const a = e.target.closest('[data-a]');
+      if (a) { e.stopPropagation(); if (a.dataset.a === 'edit') startEdit(el, m); else delMsg(m); return; }
+      if (e.target.closest('button')) return;
+      el.classList.toggle('sel');
+    });
+  }
+  return el;
+}
+
+async function mediaBubble(m, holder) {
+  try {
+    let url = chat.blobs.get(m.media_path);
+    if (!url) {
+      const tok = await ensureToken();
+      const r = await fetch(SB_URL + '/storage/v1/object/authenticated/chat-media/' + m.media_path, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + tok } });
+      if (!r.ok) throw new Error('media ' + r.status);
+      const plain = await decBytes(new Uint8Array(await r.arrayBuffer()));
+      url = URL.createObjectURL(new Blob([plain], { type: m.media_mime || 'application/octet-stream' }));
+      chat.blobs.set(m.media_path, url);
+    }
+    holder.innerHTML = '';
+    if (m.kind === 'video') {
+      const v = make('video');
+      v.src = url; v.controls = true; v.playsInline = true; v.preload = 'metadata';
+      holder.appendChild(v);
+    } else {
+      const img = make('img');
+      img.src = url; img.alt = '';
+      holder.appendChild(img);
+    }
+  } catch (e) {
+    holder.innerHTML = '<span class="media-load">الملف مش راضي يفتح</span>';
+  }
+}
+
+function voiceBubble(m) {
+  const wrap = make('div', 'voice');
+  const btn = make('button', null, '▶');
+  const bar = make('div', 'vbar', '<i></i>');
+  const tm = make('span', 'vt', fmt((m.duration_ms || 0) / 1000));
+  wrap.appendChild(btn); wrap.appendChild(bar); wrap.appendChild(tm);
+  let audio = null;
+  btn.onclick = async () => {
+    try {
+      if (!audio) {
+        const tok = await ensureToken();
+        const r = await fetch(SB_URL + '/storage/v1/object/authenticated/chat-media/' + m.media_path, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + tok } });
+        if (!r.ok) throw new Error('media ' + r.status);
+        const plain = await decBytes(new Uint8Array(await r.arrayBuffer()));
+        audio = new Audio(URL.createObjectURL(new Blob([plain], { type: m.media_mime || 'audio/webm' })));
+        audio.addEventListener('timeupdate', () => {
+          const p = audio.duration ? audio.currentTime / audio.duration : 0;
+          bar.firstChild.style.width = (p * 100).toFixed(1) + '%';
+          tm.textContent = fmt(audio.currentTime);
+        });
+        audio.addEventListener('ended', () => { btn.textContent = '▶'; bar.firstChild.style.width = '0'; tm.textContent = fmt((m.duration_ms || 0) / 1000); });
+      }
+      if (audio.paused) { songPause(); await audio.play(); btn.textContent = '❚❚'; }
+      else { audio.pause(); btn.textContent = '▶'; }
+    } catch (e) { toast('الصوت مش راضي يشتغل'); }
+  };
+  return wrap;
+}
+
+/* ---------- الكتابة والإرسال ---------- */
+function bindComposer() {
+  const inp = $('#msgIn');
+  const send = () => sendText();
+  $('#btnSend').onclick = send;
+  inp.addEventListener('input', () => {
+    inp.style.height = 'auto';
+    inp.style.height = Math.min(120, inp.scrollHeight) + 'px';
+    chat.typingAt = Date.now() + 4000;
+    if (Date.now() - chat.lastTypingSent > 2500) { chat.lastTypingSent = Date.now(); beat(); }
+  });
+  inp.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  $('#btnSticker').onclick = () => stickerGrid();
+  $('#btnAttach').onclick = () => $('#filePick').click();
+  $('#filePick').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) sendFile(f).catch((err) => toast(err.message || 'مش قادر أبعت الملف'));
+  };
+  $('#btnMic').onclick = () => toggleRecord();
+}
+
+function stickerGrid() {
+  const old = document.querySelector('.stick-grid');
+  if (old) { old.remove(); return; }
+  const g = make('div', 'stick-grid');
+  STICKERS.forEach((s) => {
+    const b = make('button', null, s);
+    b.type = 'button';
+    b.onclick = () => { g.remove(); sendSticker(s).catch((e) => toast(e.message || 'مش راضي يبعت')); };
+    g.appendChild(b);
+  });
+  const composer = $('#composer');
+  if (composer) composer.parentNode.insertBefore(g, composer);
+}
+
+async function insertMsg(row) {
+  await api('chat_messages', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(row) });
+  await refreshThread(true);
+}
+
+async function sendText() {
+  const inp = $('#msgIn');
+  const txt = inp.value.trim();
+  if (!txt || chat.busy) return;
+  chat.busy = true;
+  inp.value = ''; inp.style.height = 'auto';
+  chat.typingAt = 0;
+  try {
+    await insertMsg({ conversation_id: chat.conv, sender: chat.sess.user.id, kind: 'text', body: await encText(txt) });
+  } catch (e) {
+    inp.value = txt;
+    toast('الرسالة مبعتتش: ' + (e.message || ''));
+  } finally { chat.busy = false; }
+}
+
+async function sendSticker(s) {
+  await insertMsg({ conversation_id: chat.conv, sender: chat.sess.user.id, kind: 'sticker', sticker: s });
+}
+
+async function uploadEncrypted(bytes, path) {
+  const tok = await ensureToken();
+  const r = await fetch(SB_URL + '/storage/v1/object/chat-media/' + path, {
+    method: 'POST',
+    headers: { apikey: SB_KEY, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/octet-stream', 'x-upsert': 'false' },
+    body: bytes
+  });
+  if (!r.ok) {
+    const t = await r.text().catch(() => '');
+    throw new Error('الرفع فشل (' + r.status + ') ' + t.slice(0, 120));
+  }
+}
+
+async function sendFile(file) {
+  if (!chat.conv) return;
+  const isVideo = /^video\//.test(file.type);
+  if (isVideo && file.size > 30 * 1024 * 1024) throw new Error('الفيديو كبير، خليه أقل من ٣٠ ميجا');
+  let blob = file, w = 0, h = 0, mime = file.type || 'application/octet-stream';
+  if (!isVideo) {
+    try {
+      const prep = await prepImage(file);
+      if (prep) { blob = prep.blob; w = prep.w; h = prep.h; mime = 'image/jpeg'; }
+    } catch (e) { /* نرفع الأصل */ }
+  }
+  toast('بيبعت…');
+  const path = chat.conv + '/' + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)) + '.bin';
+  const bytes = await encBytes(await blob.arrayBuffer());
+  await uploadEncrypted(bytes, path);
+  await insertMsg({
+    conversation_id: chat.conv, sender: chat.sess.user.id,
+    kind: isVideo ? 'video' : 'image', media_path: path, media_mime: mime,
+    media_w: w || null, media_h: h || null, media_size: bytes.length
+  });
+}
+
+async function prepImage(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch (e) { return null; }
+  const max = 1600;
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+  const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.82));
+  return blob ? { blob, w, h } : null;
+}
+
+/* ---------- الرسالة الصوتية ---------- */
+async function toggleRecord() {
+  if (chat.rec) { stopRecord(false); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+    toast('المتصفح ده مش بيسجل صوت');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const mimes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    const mime = mimes.find((m) => { try { return MediaRecorder.isTypeSupported(m); } catch (e) { return false; } }) || '';
+    const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const ms = Date.now() - chat.recStart;
+      const type = rec.mimeType || 'audio/webm';
+      const blob = new Blob(chunks, { type });
+      chat.rec = null;
+      recUI(false);
+      if (ms < 700 || blob.size < 800) { toast('التسجيل قصير جدًا'); return; }
+      try {
+        toast('بيبعت الرسالة الصوتية…');
+        const path = chat.conv + '/' + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())) + '.bin';
+        const bytes = await encBytes(await blob.arrayBuffer());
+        await uploadEncrypted(bytes, path);
+        await insertMsg({ conversation_id: chat.conv, sender: chat.sess.user.id, kind: 'voice', media_path: path, media_mime: type, media_size: bytes.length, duration_ms: ms });
+      } catch (e) { toast('الصوت مبعتش: ' + (e.message || '')); }
+    };
+    rec.start();
+    chat.rec = rec; chat.recStart = Date.now();
+    recUI(true);
+    beat();
+  } catch (e) {
+    toast('محتاج إذن المايك: من إعدادات المتصفح اسمح للموقع بالمايكروفون');
+  }
+}
+
+function stopRecord(cancel) {
+  if (!chat.rec) return;
+  const rec = chat.rec;
+  chat.rec = null;
+  try { if (cancel) { rec.onstop = null; rec.stream && rec.stream.getTracks && rec.stream.getTracks().forEach((t) => t.stop()); } } catch (e) {}
+  try { rec.stop(); } catch (e) {}
+  recUI(false);
+}
+
+function recUI(on) {
+  const c = $('#composer');
+  if (!c) return;
+  if (on) {
+    c.classList.add('rec');
+    const inp = $('#msgIn'); if (inp) inp.hidden = true;
+    const bar = make('div', 'recbar', '<span class="rdot"></span><span id="recTime">0:00</span><span style="color:var(--ink-soft);font-size:12px">بيسجل… دوس المايك تاني للإرسال</span>');
+    c.insertBefore(bar, $('#btnMic'));
+    chat.recTimer = setInterval(() => {
+      const el = $('#recTime');
+      if (el) el.textContent = fmt((Date.now() - chat.recStart) / 1000);
+      if (Date.now() - chat.recStart > 120000) stopRecord(false);
+    }, 500);
+  } else {
+    c.classList.remove('rec');
+    const bar = c.querySelector('.recbar'); if (bar) bar.remove();
+    const inp = $('#msgIn'); if (inp) inp.hidden = false;
+    clearInterval(chat.recTimer);
+  }
+}
+
+/* ---------- تعديل وحذف ---------- */
+function startEdit(el, m) {
+  el.classList.remove('sel');
+  const body = el.querySelector('.b-body');
+  const old = body.textContent;
+  body.innerHTML = `<div class="editbox"><textarea rows="2"></textarea>
+    <div style="display:flex;gap:6px"><button type="button" data-e="save">حفظ</button><button type="button" data-e="cancel">إلغاء</button></div></div>`;
+  const ta = body.querySelector('textarea');
+  ta.value = old;
+  ta.focus();
+  body.querySelector('[data-e=cancel]').onclick = () => { body.textContent = old; };
+  body.querySelector('[data-e=save]').onclick = async () => {
+    const txt = ta.value.trim();
+    if (!txt) return;
+    try {
+      await api('chat_messages?id=eq.' + m.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ body: await encText(txt) }) });
+      await refreshThread(true);
+    } catch (e) { toast('التعديل مش راضي يحصل'); }
+  };
+}
+
+async function delMsg(m) {
+  try {
+    await api('chat_messages?id=eq.' + m.id, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ deleted_at: new Date().toISOString() }) });
+    await refreshThread(true);
+  } catch (e) { toast('الحذف مش راضي يحصل'); }
+}
+
+async function clearMyChat() {
+  if (!chat.conv) return;
+  try {
+    await api('chat_clears', {
+      method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({ conversation_id: chat.conv, user_id: chat.sess.user.id, cleared_at: new Date().toISOString() })
+    });
+    chat.msgs = new Map();
+    renderThread();
+    toast('اتحذف الشات من عندك');
+  } catch (e) { toast('مش راضي يحذف'); }
+}
+
+function openMenu() {
+  const old = document.querySelector('.chat-menu');
+  if (old) { old.remove(); return; }
+  const m = make('div', 'chat-menu');
+  if (chat.conv) {
+    m.innerHTML = `<button type="button" data-m="clear" class="danger">حذف الشات من عندي</button>
+      <button type="button" data-m="close">رجوع لقائمة الناس</button>`;
+  } else {
+    m.innerHTML = `<button type="button" data-m="out" class="danger">خروج من الشات</button>
+      <button type="button" data-m="back">رجوع للاختيار</button>`;
+  }
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-m]');
+    if (!b) return;
+    close();
+    if (b.dataset.m === 'clear') { if (confirm('هيتحذف الشات من عندك إنت بس، وهي هتفضل شايفة نسختها. تمام؟')) await clearMyChat(); }
+    if (b.dataset.m === 'close') closeThread();
+    if (b.dataset.m === 'back') backToChoice();
+    if (b.dataset.m === 'out') {
+      store.del(ST_SESS);
+      chat.sess = null; chat.me = null;
+      stopHeartbeat(); clearInterval(chat.timer);
+      authView('');
+    }
+  });
+  setTimeout(() => document.addEventListener('click', function h(ev) {
+    if (!m.contains(ev.target)) { m.remove(); document.removeEventListener('click', h); }
+  }), 0);
+}
+
+function chatPause() {
+  stopHeartbeat();
+  clearInterval(chat.timer); chat.timer = 0;
+  if (chat.rec) stopRecord(true);
+  chat.conv = null; chat.peer = null;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (chat.sess) stopHeartbeat(); }
+  else if (chat.sess && !$('#chat').hidden) { startHeartbeat(); if (chat.conv) refreshThread(false).catch(() => {}); }
+});
