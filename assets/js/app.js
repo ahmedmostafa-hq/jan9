@@ -648,7 +648,7 @@ boot();
 
 /* ===================== الشات ===================== */
 // نسخة البناء: بتتغير مع كل تعديل فالمدخل بياخد اسم جديد ومحدش يشوف نسخة قديمة من الكاش
-const BUILD = 'chat-3';
+const BUILD = 'chat-4';
 // قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
 // بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
 const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
@@ -947,6 +947,12 @@ async function peopleView() {
   chat.timer = setInterval(async () => {
     if (chat.conv) return;
     await loadPresence();
+    try {
+      const rows = await api('chat_profiles?select=id,name&order=name.asc');
+      const now = (rows || []).filter((p) => p.id !== chat.sess.user.id);
+      const same = now.length === chat.people.length && now.every((p, i) => chat.people[i] && chat.people[i].id === p.id);
+      if (!same) { chat.people = now; peopleView().catch(() => {}); return; }
+    } catch (e) { return; }
     document.querySelectorAll('.people li').forEach((li, i) => {
       const p = chat.people[i];
       if (!p) return;
