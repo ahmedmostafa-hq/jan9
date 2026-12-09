@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/css/site.1fd785d479.css">
+<link rel="stylesheet" href="assets/css/site.64204f7c00.css">
 </head>
 <body>
 
@@ -48,7 +48,28 @@
   </div>
 </div>
 
+<!-- ============ الاختيار: الصور ولا الشات ============ -->
+<div id="choice" class="screen choice">
+  <div class="choice-inner">
+    <p class="choice-kicker">بعد ما فتحتي القلب</p>
+    <button id="goPhotos" class="choice-card" type="button">
+      <span class="choice-ic">&#9829;</span>
+      <span class="choice-t">الصور</span>
+      <span class="choice-s">حكايتنا من الأول لحد دلوقتي</span>
+    </button>
+    <button id="goChat" class="choice-card" type="button">
+      <span class="choice-ic">&#128172;</span>
+      <span class="choice-t">الشات</span>
+      <span class="choice-s">كلام بينا، دلوقتي</span>
+    </button>
+  </div>
+</div>
+
+<!-- ============ الشات ============ -->
+<div id="chat" class="chat" hidden></div>
+
 <!-- ============ القصة ============ -->
+<button id="switchBtn" class="switch-btn" type="button" aria-label="رجوع" hidden>&#8617;</button>
 <main id="story" hidden>
   <div id="screens" class="screens"></div>
   <button id="nextBtn" class="pill next" type="button">التالي <span class="arw">←</span></button>
@@ -70,6 +91,6 @@
 </div>
 <audio id="song" loop preload="auto"></audio>
 
-<script type="module" src="assets/js/app.9fb598bac6.js"></script>
+<script type="module" src="assets/js/app.ad2cb1d972.js"></script>
 </body>
 </html>

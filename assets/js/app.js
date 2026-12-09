@@ -646,6 +646,272 @@ async function boot() {
 
 boot();
 
+/* ===================== الشات ===================== */
+// قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
+// بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
+const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
+const SB_KEY = 'sb_publishable_8nyzdx4PBKzJDOLQ1w24yg__EfDmEXX';
+const ST_SESS = 'jan9.chat.sess';
+const ST_NAME = 'jan9.chat.name';
+const STICKERS = ['❤️','🥰','😍','😘','💋','😂','😭','🙈','😡','🤍','🌸','✨','🌙','🎶','☕','🍫','🧸','🔥'];
+
+const chat = {
+  sess: null, me: null, people: [], conv: null, peer: null,
+  msgs: new Map(), timer: 0, hb: 0, pres: new Map(),
+  rec: null, recStart: 0, recTimer: 0, typingAt: 0, lastTypingSent: 0,
+  blobs: new Map(), tab: 'in', busy: false
+};
+
+const store = {
+  get(k) { try { const v = localStorage.getItem(k); return v == null ? null : JSON.parse(v); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+};
+const normName = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+function toast(msg) {
+  const old = document.querySelector('.chat-toast');
+  if (old) old.remove();
+  const el = make('div', 'chat-toast', escapeHTML(msg));
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+async function sha256hex(s) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+async function emailFor(name) { return (await sha256hex('jan9:' + normName(name))).slice(0, 26) + '@chat.jan9.local'; }
+
+function toB64(u8) {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+async function encText(t) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, state.key, new TextEncoder().encode(String(t))));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+  return toB64(out);
+}
+async function decText(s) {
+  const u = b64ToBytes(s);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.subarray(0, 12) }, state.key, u.subarray(12));
+  return new TextDecoder().decode(pt);
+}
+async function encBytes(buf) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, state.key, buf));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+  return out;
+}
+function decBytes(u) { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.subarray(0, 12) }, state.key, u.subarray(12)); }
+
+/* ---------- الدخول ---------- */
+function sessFrom(j) {
+  const now = Math.floor(Date.now() / 1000);
+  return { access_token: j.access_token, refresh_token: j.refresh_token, user: j.user, exp: now + (j.expires_in || 3600) };
+}
+function saveSess() { if (chat.sess) store.set(ST_SESS, chat.sess); }
+
+async function authCall(path, body) {
+  const r = await fetch(SB_URL + '/auth/v1/' + path, {
+    method: 'POST',
+    headers: { apikey: SB_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const m = j.msg || j.error_description || j.error || ('auth ' + r.status);
+    throw new Error(m);
+  }
+  return j;
+}
+async function doSignUp(name, pw) {
+  const email = await emailFor(name);
+  const j = await authCall('signup', { email, password: pw, data: { name: String(name).trim() } });
+  if (!j.access_token) throw new Error('اتعمل الحساب بس محتاج تأكيد. جرب تدخل.');
+  return sessFrom(j);
+}
+async function doSignIn(name, pw) {
+  const email = await emailFor(name);
+  const j = await authCall('token?grant_type=password', { email, password: pw });
+  return sessFrom(j);
+}
+async function ensureToken() {
+  if (!chat.sess) throw new Error('لازم تدخل الأول');
+  if (chat.sess.exp - Math.floor(Date.now() / 1000) < 90) {
+    const j = await authCall('token?grant_type=refresh_token', { refresh_token: chat.sess.refresh_token });
+    chat.sess = sessFrom(j); saveSess();
+  }
+  return chat.sess.access_token;
+}
+
+/* ---------- REST ---------- */
+async function api(path, opts) {
+  opts = opts || {};
+  const tok = await ensureToken();
+  const headers = Object.assign({ apikey: SB_KEY, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, opts.headers || {});
+  const r = await fetch(SB_URL + '/rest/v1/' + path, { method: opts.method || 'GET', headers, body: opts.body });
+  const text = await r.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+  if (!r.ok) throw new Error((data && (data.message || data.hint || data.error)) || ('http ' + r.status));
+  return data;
+}
+async function rpc(fn, args) {
+  return api('rpc/' + fn, { method: 'POST', body: JSON.stringify(args || {}) });
+}
+
+/* ---------- واجهة ---------- */
+function chatStart() {
+  const root = $('#chat');
+  root.innerHTML = chatShell();
+  bindChatShell();
+  chat.sess = store.get(ST_SESS);
+  if (chat.sess && chat.sess.user && chat.sess.user.id) {
+    loadMe().catch((e) => {
+      const m = String((e && e.message) || e);
+      if (/refresh|token|jwt|invalid/i.test(m)) { store.del(ST_SESS); chat.sess = null; authView(''); }
+      else authView(m);
+    });
+  } else {
+    authView('');
+  }
+}
+
+function chatShell() {
+  return `<div class="chat-head">
+      <button class="chat-back" id="chatBack" type="button" aria-label="رجوع">↩</button>
+      <div class="chat-title"><b id="chatTitle">الشات</b><span id="chatSub">…</span></div>
+      <button class="chat-more" id="chatMore" type="button" aria-label="خيارات">⋮</button>
+    </div>
+    <div class="chat-body" id="chatBody"></div>`;
+}
+
+function bindChatShell() {
+  $('#chatBack').onclick = () => {
+    if (chat.conv) { closeThread(); return; }
+    backToChoice();
+  };
+  $('#chatMore').onclick = (e) => { e.stopPropagation(); openMenu(); };
+}
+
+function setHead(title, sub, online) {
+  const t = $('#chatTitle'), s = $('#chatSub');
+  if (!t) return;
+  t.textContent = title;
+  if (s) { s.textContent = sub || ''; s.className = online ? 'on' : ''; }
+}
+
+function authView(msg) {
+  const body = $('#chatBody');
+  if (!body) return;
+  const saved = store.get(ST_NAME) || '';
+  setHead('الشات', 'دخول باسم وكلمة سر', false);
+  body.innerHTML = `<div class="auth-card">
+      <h2>إنت مين؟</h2>
+      <p>الاسم ده اللي هيتحفظ في المتصفح وهيفضل معاك في كل زيارة. لو أول مرة، اختار «حساب جديد».</p>
+      <div class="auth-tabs">
+        <button type="button" data-tab="in" class="${chat.tab === 'in' ? 'on' : ''}">دخول</button>
+        <button type="button" data-tab="up" class="${chat.tab === 'up' ? 'on' : ''}">حساب جديد</button>
+      </div>
+      <input class="chat-field" id="chatName" placeholder="اسمك" autocomplete="username" value="${escapeHTML(saved)}">
+      <input class="chat-field" id="chatPw" type="password" placeholder="كلمة السر (٦ حروف على الأقل)" autocomplete="current-password">
+      <button class="chat-go" id="chatGo" type="button">${chat.tab === 'in' ? 'دخول' : 'اعمل حسابي'}</button>
+      <div class="chat-err" id="chatErr">${escapeHTML(msg || '')}</div>
+    </div>`;
+  body.querySelectorAll('[data-tab]').forEach((b) => {
+    b.onclick = () => { chat.tab = b.dataset.tab; authView(''); };
+  });
+  const go = async () => {
+    const name = $('#chatName').value.trim();
+    const pw = $('#chatPw').value;
+    const err = $('#chatErr');
+    if (!name) { err.textContent = 'اكتب اسمك الأول'; return; }
+    if (pw.length < 6) { err.textContent = 'كلمة السر ٦ حروف على الأقل'; return; }
+    $('#chatGo').disabled = true;
+    err.textContent = '';
+    try {
+      chat.sess = chat.tab === 'up' ? await doSignUp(name, pw) : await doSignIn(name, pw);
+      saveSess();
+      store.set(ST_NAME, name);
+      await loadMe();
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      err.textContent = /already|exists/i.test(m) ? 'الاسم ده متسجل قبل كده، جرب تدخل'
+        : /invalid|credentials/i.test(m) ? 'الاسم أو كلمة السر غلط'
+        : /rate|too many/i.test(m) ? 'محاولات كتير، استنى شوية وجرب'
+        : m;
+      $('#chatGo').disabled = false;
+    }
+  };
+  $('#chatGo').onclick = go;
+  $('#chatPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+}
+
+async function loadMe() {
+  const rows = await api('chat_profiles?select=id,handle,name&id=eq.' + chat.sess.user.id);
+  chat.me = (rows && rows[0]) || null;
+  if (!chat.me) {
+    const nm = store.get(ST_NAME) || 'أنا';
+    await api('chat_profiles', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ id: chat.sess.user.id, handle: 'u' + chat.sess.user.id.slice(0, 8), name: nm }) });
+    const again = await api('chat_profiles?select=id,handle,name&id=eq.' + chat.sess.user.id);
+    chat.me = (again && again[0]) || { id: chat.sess.user.id, name: nm };
+  }
+  store.set(ST_NAME, chat.me.name);
+  await peopleView();
+  startHeartbeat();
+}
+
+function startHeartbeat() {
+  stopHeartbeat();
+  beat();
+  chat.hb = setInterval(beat, 5000);
+}
+function stopHeartbeat() { if (chat.hb) { clearInterval(chat.hb); chat.hb = 0; } }
+
+async function beat() {
+  if (!chat.sess) return;
+  const now = Date.now();
+  const body = {
+    user_id: chat.sess.user.id,
+    last_seen: new Date().toISOString(),
+    typing_until: chat.typingAt > now ? new Date(chat.typingAt).toISOString() : null,
+    recording_until: chat.rec ? new Date(now + 8000).toISOString() : null
+  };
+  try {
+    await api('chat_presence', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(body) });
+  } catch (e) { /* الشبكة قطعت: نحاول في الدورة الجاية */ }
+}
+
+async function loadPresence() {
+  try {
+    const rows = await api('chat_presence?select=user_id,last_seen,typing_until,recording_until');
+    chat.pres = new Map((rows || []).map((r) => [r.user_id, r]));
+  } catch (e) {}
+}
+
+function peerState(id) {
+  const p = chat.pres.get(id);
+  const now = Date.now();
+  if (!p) return { on: false, txt: '' };
+  const seen = new Date(p.last_seen).getTime();
+  const on = now - seen < 25000;
+  const typing = p.typing_until && new Date(p.typing_until).getTime() > now;
+  const recording = p.recording_until && new Date(p.recording_until).getTime() > now;
+  if (!on) return { on: false, txt: 'آخر ظهور ' + shortTime(p.last_seen) };
+  if (recording) return { on: true, txt: 'بيسجل رسالة صوتية…', typ: true };
+  if (typing) return { on: true, txt: 'بيكتب…', typ: true };
+  return { on: true, txt: 'متصل دلوقتي' };
+}
+function shortTime(iso) {
+  const d = new Date(iso);
+  const sameDay = new Date().toDateString() === d.toDateString();
+  const t = d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+  return sameDay ? t : d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' }) + ' ' + t;
+}
+
 /* ---------- قائمة الناس ---------- */
 async function peopleView() {
   setHead('الشات', 'أنا: ' + (chat.me ? chat.me.name : ''), false);
