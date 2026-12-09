@@ -648,7 +648,7 @@ boot();
 
 /* ===================== الشات ===================== */
 // نسخة البناء: بتتغير مع كل تعديل فالمدخل بياخد اسم جديد ومحدش يشوف نسخة قديمة من الكاش
-const BUILD = 'chat-5';
+const BUILD = 'chat-6';
 // قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
 // بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
 const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
@@ -987,11 +987,13 @@ async function openThread(peer) {
   bindComposer();
   $('#chatBack').onclick = () => closeThread();
   await refreshThread(true);
+  startRealtime(cid);
   clearInterval(chat.timer);
-  chat.timer = setInterval(() => { refreshThread(false).catch(() => {}); }, 3000);
+  chat.timer = setInterval(() => { if (!document.hidden) refreshThread(false).catch(() => {}); }, 12000);
 }
 
 function closeThread() {
+  stopRealtime();
   chat.conv = null; chat.peer = null;
   clearInterval(chat.timer); chat.timer = 0;
   if (chat.rec) stopRecord(true);
@@ -1319,6 +1321,56 @@ function recUI(on) {
 }
 
 
+
+/* ---------- التحديث اللحظي (realtime + polling كخطة بديلة) ---------- */
+const rt = { ws: null, conv: null, beat: 0, tries: 0, ping: 0 };
+
+function rtSend(o) { try { if (rt.ws && rt.ws.readyState === 1) rt.ws.send(JSON.stringify(o)); } catch (e) {} }
+
+function stopRealtime() {
+  rt.conv = null;
+  if (rt.beat) { clearInterval(rt.beat); rt.beat = 0; }
+  if (rt.ws) { try { rt.ws.close(); } catch (e) {} rt.ws = null; }
+}
+
+function rtKick() {
+  if (rt.ping) return;
+  rt.ping = setTimeout(() => { rt.ping = 0; refreshThread(false).catch(() => {}); }, 100);
+}
+
+function startRealtime(conv) {
+  stopRealtime();
+  if (!conv || !chat.sess) return;
+  rt.conv = conv;
+  let ws;
+  try {
+    ws = new WebSocket(SB_URL.replace(/^https/, 'wss') + '/realtime/v1/websocket?apikey=' + encodeURIComponent(SB_KEY) + '&vsn=1.0.0');
+  } catch (e) { return; }
+  rt.ws = ws;
+  ws.onopen = () => {
+    const tok = chat.sess && chat.sess.access_token;
+    rtSend({ topic: 'realtime:public:chat_messages', event: 'phx_join', ref: 'j1', payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: 'chat_messages', filter: 'conversation_id=eq.' + conv }] }, access_token: tok } });
+    rtSend({ topic: 'realtime:public:chat_reactions', event: 'phx_join', ref: 'j2', payload: { config: { postgres_changes: [{ event: '*', schema: 'public', table: 'chat_reactions' }] }, access_token: tok } });
+    rt.tries = 0;
+    if (rt.beat) clearInterval(rt.beat);
+    rt.beat = setInterval(() => rtSend({ topic: 'phoenix', event: 'heartbeat', ref: 'h', payload: {} }), 25000);
+  };
+  ws.onmessage = (ev) => {
+    let d = null;
+    try { d = JSON.parse(ev.data); } catch (e) { return; }
+    if (!d) return;
+    if (d.event === 'postgres_changes' || d.event === 'INSERT' || d.event === 'UPDATE' || d.event === 'DELETE') rtKick();
+  };
+  ws.onerror = () => {};
+  ws.onclose = () => {
+    if (rt.beat) { clearInterval(rt.beat); rt.beat = 0; }
+    if (rt.conv !== conv) return;
+    rt.tries += 1;
+    const wait = Math.min(20000, 700 * rt.tries);
+    setTimeout(() => { if (rt.conv === conv) startRealtime(conv); }, wait);
+  };
+}
+
 /* ---------- الرد على رسالة ---------- */
 function quotePreview(m) {
   if (!m) return Promise.resolve('رسالة مش موجودة');
@@ -1514,5 +1566,5 @@ function chatPause() {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (chat.sess) stopHeartbeat(); }
-  else if (chat.sess && !$('#chat').hidden) { startHeartbeat(); if (chat.conv) refreshThread(false).catch(() => {}); }
+  else if (chat.sess && !$('#chat').hidden) { startHeartbeat(); if (chat.conv) { refreshThread(false).catch(() => {}); if (!rt.ws) startRealtime(chat.conv); } }
 });
