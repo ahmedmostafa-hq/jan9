@@ -648,7 +648,7 @@ boot();
 
 /* ===================== الشات ===================== */
 // نسخة البناء: بتتغير مع كل تعديل فالمدخل بياخد اسم جديد ومحدش يشوف نسخة قديمة من الكاش
-const BUILD = 'chat-6';
+const BUILD = 'chat-7';
 // قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
 // بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
 const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
@@ -661,7 +661,7 @@ const chat = {
   sess: null, me: null, people: [], conv: null, peer: null,
   msgs: new Map(), timer: 0, hb: 0, pres: new Map(),
   rec: null, recStart: 0, recTimer: 0, typingAt: 0, lastTypingSent: 0,
-  blobs: new Map(), tab: 'in', busy: false, replyTo: null
+  blobs: new Map(), tab: 'in', busy: false, replyTo: null, head: ''
 };
 
 const store = {
@@ -989,19 +989,31 @@ async function openThread(peer) {
   await refreshThread(true);
   startRealtime(cid);
   clearInterval(chat.timer);
-  chat.timer = setInterval(() => { if (!document.hidden) refreshThread(false).catch(() => {}); }, 12000);
+  clearInterval(chat.slow);
+  chat.timer = setInterval(() => { headCheck().catch(() => {}); }, 1200);
+  chat.slow = setInterval(() => { if (!document.hidden) refreshThread(false).catch(() => {}); }, 6000);
 }
 
 function closeThread() {
   stopRealtime();
-  chat.conv = null; chat.peer = null;
+  chat.conv = null; chat.peer = null; chat.head = '';
   clearInterval(chat.timer); chat.timer = 0;
+  clearInterval(chat.slow); chat.slow = 0;
   if (chat.rec) stopRecord(true);
   const c = document.querySelector('.composer');
   if (c) c.remove();
   const g = document.querySelector('.stick-grid');
   if (g) g.remove();
   peopleView().catch(() => {});
+}
+
+async function headCheck() {
+  if (!chat.conv || document.hidden) return;
+  try {
+    const r = await api('chat_messages?select=id&conversation_id=eq.' + chat.conv + '&order=created_at.desc&limit=1');
+    const top = (r && r[0] && r[0].id) || '';
+    if (top && top !== chat.head) await refreshThread(false);
+  } catch (e) {}
 }
 
 async function refreshThread(force) {
@@ -1016,6 +1028,7 @@ async function refreshThread(force) {
     next.set(m.id, m);
   });
   chat.msgs = next;
+  chat.head = list.length ? list[list.length - 1].id : '';
   await loadPresence();
   const st = peerState(chat.peer.id);
   setHead(chat.peer.name, st.txt, st.on);
@@ -1566,5 +1579,5 @@ function chatPause() {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (chat.sess) stopHeartbeat(); }
-  else if (chat.sess && !$('#chat').hidden) { startHeartbeat(); if (chat.conv) { refreshThread(false).catch(() => {}); if (!rt.ws) startRealtime(chat.conv); } }
+  else if (chat.sess && !$('#chat').hidden) { startHeartbeat(); if (chat.conv) { refreshThread(true).catch(() => {}); if (!rt.ws) startRealtime(chat.conv); } }
 });
