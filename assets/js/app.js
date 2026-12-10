@@ -770,7 +770,7 @@ async function rpc(fn, args) {
 function chatStart() {
   const root = $('#chat');
   root.innerHTML = chatShell();
-  applyChatBG(root);
+  applyTheme(store.get(ST_THEME) || 'classic', true);
   bindChatShell();
   chat.sess = store.get(ST_SESS);
   if (chat.sess && chat.sess.user && chat.sess.user.id) {
@@ -1001,11 +1001,14 @@ async function openThread(peer) {
   chat.slow = setInterval(() => { if (!document.hidden) refreshThread(false).catch(() => {}); }, 6000);
   clearInterval(chat.presTimer);
   chat.presTimer = setInterval(() => { if (!document.hidden) nowTick().catch(() => {}); }, 1500);
+  clearInterval(chat.themeTimer);
+  chat.themeTimer = setInterval(() => { if (!document.hidden && chat.conv) loadTheme(); }, 4000);
 }
 
 function closeThread() {
   stopRealtime();
   clearInterval(chat.presTimer); chat.presTimer = 0;
+  clearInterval(chat.themeTimer); chat.themeTimer = 0;
   clearVoiceDraft(true);
   chat.conv = null; chat.peer = null; chat.head = '';
   clearInterval(chat.timer); chat.timer = 0;
@@ -1595,12 +1598,12 @@ function openMenu() {
   if (old) { old.remove(); return; }
   const m = make('div', 'chat-menu');
   if (chat.conv) {
-    m.innerHTML = `<button type="button" data-m="bg">لون خلفية الشات</button>
+    m.innerHTML = `<button type="button" data-m="bg">الشكل والألوان</button>
       <button type="button" data-m="clearall" class="danger">مسح الشات للطرفين</button>
       <button type="button" data-m="clear" class="danger">حذف الشات من عندي</button>
       <button type="button" data-m="close">رجوع لقائمة الناس</button>`;
   } else {
-    m.innerHTML = `<button type="button" data-m="bg">لون خلفية الشات</button>
+    m.innerHTML = `<button type="button" data-m="bg">الشكل والألوان</button>
       <button type="button" data-m="out" class="danger">خروج من الشات</button>
       <button type="button" data-m="back">رجوع للاختيار</button>`;
   }
@@ -1610,7 +1613,7 @@ function openMenu() {
     const b = e.target.closest('[data-m]');
     if (!b) return;
     close();
-    if (b.dataset.m === 'bg') bgPicker();
+    if (b.dataset.m === 'bg') themePicker();
     if (b.dataset.m === 'clearall') clearBothAsk(chat.peer);
     if (b.dataset.m === 'clear') { if (confirm('هيتحذف الشات من عندك إنت بس، وهي هتفضل شايفة نسختها. تمام؟')) await clearMyChat(); }
     if (b.dataset.m === 'close') closeThread();
@@ -1774,43 +1777,60 @@ function showVoiceDraft(blob, type, ms) {
   };
 }
 
-/* ---------- لون خلفية الشات ---------- */
-const ST_BG = 'jan9.chat.bg';
-function applyChatBG(root) {
-  const el = root || document.querySelector('#chat');
-  if (!el) return;
-  const v = store.get(ST_BG);
-  if (v) el.style.setProperty('--chatbg', v);
-  else el.style.removeProperty('--chatbg');
+/* ---------- شكل الشات: ثيم بيتحفظ على المحادثة وبيبان للطرفين ---------- */
+const ST_THEME = 'jan9.chat.theme';
+const THEMES = [
+  { k: 'classic', n: 'كلاسيك', c: ['#fdf6ec', '#c0392b', '#3b2a24'] },
+  { k: 'rose', n: 'ورد', c: ['#fff1f4', '#c2334f', '#4a2630'] },
+  { k: 'lavender', n: 'لافندر', c: ['#f5f2ff', '#7c5cc4', '#332a4d'] },
+  { k: 'mint', n: 'نعناع', c: ['#f1fbf5', '#2f8f6b', '#1f3a30'] },
+  { k: 'ocean', n: 'بحر', c: ['#f0f6fd', '#2f6fb0', '#20334a'] },
+  { k: 'sand', n: 'رمل', c: ['#fbf4e6', '#b4802c', '#43301d'] },
+  { k: 'night', n: 'ليل', c: ['#15171d', '#e2685a', '#e9e5df'] }
+];
+let themeNow = '';
+function applyTheme(k, force) {
+  const key = THEMES.some((t) => t.k === k) ? k : 'classic';
+  if (themeNow === key && !force) return;
+  themeNow = key;
+  if (key === 'classic') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', key);
+  try { localStorage.setItem(ST_THEME, key); } catch (e) {}
 }
-function setChatBG(v) {
-  if (v) store.set(ST_BG, v); else store.del(ST_BG);
-  applyChatBG();
+async function loadTheme() {
+  if (!chat.conv) return;
+  try {
+    const t = await rpc('chat_conv_theme', { p_conv: chat.conv });
+    if (t && t !== themeNow) applyTheme(t);
+  } catch (e) {}
 }
-function bgPicker() {
+async function setTheme(k) {
+  applyTheme(k);
+  if (!chat.conv) return;
+  try { await rpc('chat_set_theme', { p_conv: chat.conv, p_theme: k }); }
+  catch (e) { toast('الشكل مش راضي يتحفظ'); }
+}
+function themePicker() {
   const old = document.querySelector('.sheet-back');
   if (old) old.remove();
-  const cur = store.get(ST_BG) || '#fdf6ec';
-  const sw = ['#fdf6ec', '#fff2f4', '#f3f6ff', '#f2fff5', '#fff9ec', '#f6f1ff', '#20242b', '#2a1f1a'];
   const back = make('div', 'sheet-back');
   back.innerHTML = `<div class="sheet">
-      <h3>لون خلفية الشات</h3>
-      <p>اللون بيتحفظ على الجهاز ده، وبيبان عندك إنت بس.</p>
-      <div class="sw-grid">${sw.map((c) => `<button type="button" class="sw" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div>
-      <div class="row">
-        <input type="color" id="bgColor" value="${cur}" aria-label="لون مخصص">
-        <button type="button" id="bgReset">الأصلي</button>
-        <button type="button" class="go" id="bgOk">تم</button>
-      </div>
+      <h3>الشكل والألوان</h3>
+      <p>الشكل بيتحفظ في الشات نفسه، فأي واحد فيكم يغيّره التاني بيشوفه على طول.</p>
+      <div class="th-grid">${THEMES.map((t) => `<button type="button" class="th${themeNow === t.k ? ' on' : ''}" data-k="${t.k}">
+        <span class="th-dots">${t.c.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
+        <span class="th-n">${t.n}</span></button>`).join('')}</div>
+      <div class="row"><button type="button" class="go" id="thOk">تم</button></div>
     </div>`;
   document.body.appendChild(back);
-  const picker = back.querySelector('#bgColor');
-  back.querySelectorAll('.sw').forEach((b) => {
-    b.onclick = () => { setChatBG(b.dataset.c); picker.value = b.dataset.c; };
+  back.querySelectorAll('.th').forEach((b) => {
+    b.onclick = () => {
+      back.querySelectorAll('.th').forEach((x) => x.classList.remove('on'));
+      b.classList.add('on');
+      setTheme(b.dataset.k);
+    };
   });
-  picker.addEventListener('input', () => setChatBG(picker.value));
-  back.querySelector('#bgReset').onclick = () => { setChatBG(null); picker.value = '#fdf6ec'; };
-  back.querySelector('#bgOk').onclick = () => back.remove();
+  back.querySelector('#thOk').onclick = () => back.remove();
   back.addEventListener('click', (e) => { if (e.target === back) back.remove(); });
 }
 
