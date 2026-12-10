@@ -648,7 +648,7 @@ boot();
 
 /* ===================== الشات ===================== */
 // نسخة البناء: بتتغير مع كل تعديل فالمدخل بياخد اسم جديد ومحدش يشوف نسخة قديمة من الكاش
-const BUILD = 'chat-10';
+const BUILD = 'chat-11';
 // قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
 // بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
 const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
@@ -1035,7 +1035,7 @@ async function refreshThread(force) {
   const next = new Map();
   list.forEach((m) => {
     const prev = chat.msgs.get(m.id);
-    if (!prev || prev.body !== m.body || prev.deleted_at !== m.deleted_at || prev.edited_at !== m.edited_at || prev.reply_to !== m.reply_to || JSON.stringify(prev.chat_reactions || []) !== JSON.stringify(m.chat_reactions || [])) changed = true;
+    if (!prev || prev.body !== m.body || prev.deleted_at !== m.deleted_at || prev.edited_at !== m.edited_at || prev.reply_to !== m.reply_to || prev.delivered_at !== m.delivered_at || prev.read_at !== m.read_at || JSON.stringify(prev.chat_reactions || []) !== JSON.stringify(m.chat_reactions || [])) changed = true;
     next.set(m.id, m);
   });
   chat.msgs = next;
@@ -1344,7 +1344,7 @@ function recUI(on) {
   if (on) {
     c.classList.add('rec');
     const inp = $('#msgIn'); if (inp) inp.hidden = true;
-    const bar = make('div', 'recbar', '<span class="rdot"></span><span id="recTime">0:00</span><span style="color:var(--ink-soft);font-size:12px">بيسجل… دوس المايك تاني للإرسال</span>');
+    const bar = make('div', 'recbar', '<span class="rdot"></span><span id="recTime">0:00</span><span style="color:var(--ink-soft);font-size:12px">بيسجل… دوس المايك تاني تسمعها قبل ما تبعتها</span>');
     c.insertBefore(bar, $('#btnMic'));
     chat.recTimer = setInterval(() => {
       const el = $('#recTime');
