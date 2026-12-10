@@ -648,7 +648,7 @@ boot();
 
 /* ===================== الشات ===================== */
 // نسخة البناء: بتتغير مع كل تعديل فالمدخل بياخد اسم جديد ومحدش يشوف نسخة قديمة من الكاش
-const BUILD = 'chat-9';
+const BUILD = 'chat-10';
 // قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
 // بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
 const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
@@ -948,8 +948,10 @@ async function peopleView() {
   body.innerHTML = '';
   body.appendChild(list);
   clearInterval(chat.timer);
+  rpc('chat_mark_delivered').catch(() => {});
   chat.timer = setInterval(async () => {
     if (chat.conv) return;
+    rpc('chat_mark_delivered').catch(() => {});
     await loadPresence();
     try {
       const rows = await api('chat_profiles?select=id,name&order=name.asc');
@@ -1027,7 +1029,7 @@ async function headCheck() {
 
 async function refreshThread(force) {
   if (!chat.conv) return;
-  const rows = await api('chat_messages?select=id,conversation_id,sender,kind,body,sticker,media_path,media_mime,media_w,media_h,media_size,duration_ms,created_at,edited_at,deleted_at,reply_to,chat_reactions(user_id,emoji)&conversation_id=eq.' + chat.conv + '&order=created_at.desc&limit=80');
+  const rows = await api('chat_messages?select=id,conversation_id,sender,kind,body,sticker,media_path,media_mime,media_w,media_h,media_size,duration_ms,created_at,edited_at,deleted_at,reply_to,delivered_at,read_at,chat_reactions(user_id,emoji)&conversation_id=eq.' + chat.conv + '&order=created_at.desc&limit=80');
   const list = (rows || []).slice().reverse();
   let changed = force || list.length !== chat.msgs.size;
   const next = new Map();
@@ -1042,6 +1044,15 @@ async function refreshThread(force) {
   const st = peerState(chat.peer.id);
   setHead(chat.peer.name, st.txt, st.on);
   if (changed) renderThread();
+  if (!document.hidden) markReadSoon();
+}
+
+// إقرار القراءة بيتبعت من الجهاز اللي شاف الرسايل فعلًا
+let markAt = 0;
+function markReadSoon() {
+  if (!chat.conv || Date.now() - markAt < 2500) return;
+  markAt = Date.now();
+  rpc('chat_mark_read', { p_conv: chat.conv }).catch(() => {});
 }
 
 function renderThread() {
@@ -1084,7 +1095,12 @@ function bubble(m) {
     mediaBubble(m, body);
   }
 
-  const meta = make('div', 't', shortTime(m.created_at) + (m.edited_at ? ' · <i class="edited">اتعدلت</i>' : ''));
+  let tick = '';
+  if (mine) {
+    if (m.read_at) tick = ' <span class="tick read" title="اتشافت">✓✓</span>';
+    else if (m.delivered_at) tick = ' <span class="tick" title="وصلت">✓</span>';
+  }
+  const meta = make('div', 't', shortTime(m.created_at) + tick + (m.edited_at ? ' · <i class="edited">اتعدلت</i>' : ''));
   el.appendChild(meta);
   const rb = reactionsBlock(m);
   if (rb) el.appendChild(rb);

@@ -499,3 +499,9 @@ body {
 .sw-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 4px 0 12px; }
 .sw { height: 40px; border-radius: 12px; border: 1px solid var(--line); cursor: pointer; }
 .sheet .row input[type=color] { width: 56px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; flex: 0 0 auto; }
+
+/* ---------- علامات الوصول والقراءة ---------- */
+.bub .tick { font-size: 11px; letter-spacing: -2px; color: rgba(255,255,255,.75); }
+.bub.peer .tick { color: var(--ink-soft); }
+.bub .tick.read { color: #bfe6ff; }
+.bub.peer .tick.read { color: #2f8f5b; }
