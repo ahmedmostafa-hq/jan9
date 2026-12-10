@@ -358,7 +358,7 @@ body {
 .thread { display: grid; gap: 8px; align-content: start; }
 .bub { max-width: 78%; padding: 9px 12px; border-radius: 16px; font-size: 15px; line-height: 1.6; position: relative; word-break: break-word; white-space: pre-wrap; }
 .bub.peer { justify-self: start; background: var(--surface); border: 1px solid var(--line); border-start-start-radius: 5px; }
-.bub.mine { justify-self: end; background: #fdeee9; border: 1px solid rgba(192,57,43,.18); border-start-end-radius: 5px; }
+.bub.mine { justify-self: end; background: color-mix(in srgb, var(--red) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--red) 22%, transparent); border-start-end-radius: 5px; }
 .bub .t { font-size: 10.5px; color: var(--muted); margin-top: 3px; display: flex; gap: 6px; justify-content: flex-end; }
 .bub .edited { font-style: normal; opacity: .8; }
 .bub.dead { background: transparent; border-style: dashed; color: var(--muted); font-size: 13px; }

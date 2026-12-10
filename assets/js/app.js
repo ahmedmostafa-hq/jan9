@@ -1003,6 +1003,7 @@ async function openThread(peer) {
   chat.presTimer = setInterval(() => { if (!document.hidden) nowTick().catch(() => {}); }, 1500);
   clearInterval(chat.themeTimer);
   chat.themeTimer = setInterval(() => { if (!document.hidden && chat.conv) loadTheme(); }, 2500);
+  loadTheme();
 }
 
 function closeThread() {
