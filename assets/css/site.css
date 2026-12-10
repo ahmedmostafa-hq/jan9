@@ -465,3 +465,37 @@ body {
 }
 .sheet .row button.go { background: var(--red); border-color: var(--red); color: #fff; }
 .sheet .row button.go:disabled { opacity: .45; cursor: default; }
+
+/* ---------- لون الخلفية ومؤشرات الحالة ---------- */
+.chat { background: var(--chatbg, radial-gradient(120% 70% at 50% 0%, #fffaf2 0%, var(--paper) 50%, var(--paper-2) 100%)); }
+.now-pill {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(78px + env(safe-area-inset-bottom)); z-index: 8;
+  background: rgba(59,42,36,.9); color: #fff; font-size: 12.5px;
+  padding: 7px 14px; border-radius: 999px; pointer-events: none;
+  max-width: 82vw; text-align: center;
+}
+.now-pill[hidden] { display: none; }
+.vdraft {
+  flex: 0 0 auto; margin: 0 10px 8px; padding: 10px 12px;
+  background: #fff; border: 1px solid var(--red); border-radius: 16px;
+  box-shadow: var(--shadow-soft);
+}
+.vdraft .vd-k { display: block; font-size: 12px; color: var(--red); margin-bottom: 8px; }
+.vdraft .vd-row { display: flex; align-items: center; gap: 8px; }
+.vdraft .vd-play { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: #fff; cursor: pointer; font-size: 13px; flex: 0 0 auto; }
+.vdraft .vd-t { font-size: 12px; color: var(--ink-soft); min-width: 80px; }
+.vdraft .vd-bar { flex: 1 1 auto; height: 4px; border-radius: 999px; background: var(--blush); overflow: hidden; }
+.vdraft .vd-bar i { display: block; height: 100%; width: 0; background: var(--red); }
+.vdraft .vd-del { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink-soft); font: inherit; font-size: 13px; cursor: pointer; }
+.vdraft .vd-send { padding: 7px 14px; border-radius: 999px; border: 0; background: var(--red); color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.vdraft .vd-send:disabled { opacity: .6; }
+.react-bar { padding-top: 36px; }
+.react-close {
+  position: absolute; top: 6px; inset-inline-start: 8px;
+  width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line);
+  background: #fff; color: var(--ink-soft); font-size: 13px; line-height: 1; cursor: pointer;
+}
+.sw-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 4px 0 12px; }
+.sw { height: 40px; border-radius: 12px; border: 1px solid var(--line); cursor: pointer; }
+.sheet .row input[type=color] { width: 56px; height: 44px; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; flex: 0 0 auto; }

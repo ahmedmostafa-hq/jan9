@@ -648,7 +648,7 @@ boot();
 
 /* ===================== الشات ===================== */
 // نسخة البناء: بتتغير مع كل تعديل فالمدخل بياخد اسم جديد ومحدش يشوف نسخة قديمة من الكاش
-const BUILD = 'chat-8';
+const BUILD = 'chat-9';
 // قاعدة البيانات: مشروع Supabase خاص بالموقع. كل نص وكل صورة بتتشفّر هنا في المتصفح
 // بنفس مفتاح كلمة السر، فالقاعدة نفسها مش شايفة غير حروف مشفرة.
 const SB_URL = 'https://wixfqinswfwktesxdanm.supabase.co';
@@ -661,6 +661,7 @@ const chat = {
   sess: null, me: null, people: [], conv: null, peer: null,
   msgs: new Map(), timer: 0, hb: 0, pres: new Map(),
   rec: null, recStart: 0, recTimer: 0, typingAt: 0, lastTypingSent: 0,
+  presTimer: 0, pending: null, pendingURL: null, pendingAudio: null,
   blobs: new Map(), tab: 'in', busy: false, replyTo: null, head: ''
 };
 
@@ -769,6 +770,7 @@ async function rpc(fn, args) {
 function chatStart() {
   const root = $('#chat');
   root.innerHTML = chatShell();
+  applyChatBG(root);
   bindChatShell();
   chat.sess = store.get(ST_SESS);
   if (chat.sess && chat.sess.user && chat.sess.user.id) {
@@ -903,8 +905,8 @@ function peerState(id) {
   const typing = p.typing_until && new Date(p.typing_until).getTime() > now;
   const recording = p.recording_until && new Date(p.recording_until).getTime() > now;
   if (!on) return { on: false, txt: 'آخر ظهور ' + shortTime(p.last_seen) };
-  if (recording) return { on: true, txt: 'بيسجل رسالة صوتية…', typ: true };
-  if (typing) return { on: true, txt: 'بيكتب…', typ: true };
+  if (recording) return { on: true, txt: 'بيسجل رسالة صوتية دلوقتي…', typ: true };
+  if (typing) return { on: true, txt: 'بيكتب دلوقتي…', typ: true };
   return { on: true, txt: 'متصل دلوقتي' };
 }
 function shortTime(iso) {
@@ -978,7 +980,8 @@ async function openThread(peer) {
   const root = $('#chat');
   const stale = root.querySelector('.composer');
   if (stale) stale.remove();
-  root.insertAdjacentHTML('beforeend', `<div class="composer" id="composer">
+  root.insertAdjacentHTML('beforeend', `<div class="now-pill" id="nowPill" hidden></div>
+    <div class="composer" id="composer">
       <button id="btnSticker" type="button" aria-label="ستيكر">🙂</button>
       <button id="btnAttach" type="button" aria-label="صورة أو فيديو">＋</button>
       <input id="filePick" type="file" accept="image/*,video/*" hidden>
@@ -994,10 +997,14 @@ async function openThread(peer) {
   clearInterval(chat.slow);
   chat.timer = setInterval(() => { headCheck().catch(() => {}); }, 1200);
   chat.slow = setInterval(() => { if (!document.hidden) refreshThread(false).catch(() => {}); }, 6000);
+  clearInterval(chat.presTimer);
+  chat.presTimer = setInterval(() => { if (!document.hidden) nowTick().catch(() => {}); }, 1500);
 }
 
 function closeThread() {
   stopRealtime();
+  clearInterval(chat.presTimer); chat.presTimer = 0;
+  clearVoiceDraft(true);
   chat.conv = null; chat.peer = null; chat.head = '';
   clearInterval(chat.timer); chat.timer = 0;
   clearInterval(chat.slow); chat.slow = 0;
@@ -1167,7 +1174,7 @@ function bindComposer() {
     inp.style.height = 'auto';
     inp.style.height = Math.min(120, inp.scrollHeight) + 'px';
     chat.typingAt = Date.now() + 4000;
-    if (Date.now() - chat.lastTypingSent > 2500) { chat.lastTypingSent = Date.now(); beat(); }
+    if (Date.now() - chat.lastTypingSent > 1200) { chat.lastTypingSent = Date.now(); beat(); }
   });
   inp.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
@@ -1273,6 +1280,7 @@ async function prepImage(file) {
 /* ---------- الرسالة الصوتية ---------- */
 async function toggleRecord() {
   if (chat.rec) { stopRecord(false); return; }
+  if (chat.pending) { toast('عندك رسالة صوتية مستنية الإرسال — اسمعها أو امسحها الأول'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
     toast('المتصفح ده مش بيسجل صوت');
     return;
@@ -1291,14 +1299,10 @@ async function toggleRecord() {
       const blob = new Blob(chunks, { type });
       chat.rec = null;
       recUI(false);
+      chat.typingAt = 0;
+      beat();
       if (ms < 700 || blob.size < 800) { toast('التسجيل قصير جدًا'); return; }
-      try {
-        toast('بيبعت الرسالة الصوتية…');
-        const path = chat.conv + '/' + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())) + '.bin';
-        const bytes = await encBytes(await blob.arrayBuffer());
-        await uploadEncrypted(bytes, path);
-        await insertMsg({ conversation_id: chat.conv, sender: chat.sess.user.id, kind: 'voice', media_path: path, media_mime: type, media_size: bytes.length, duration_ms: ms });
-      } catch (e) { toast('الصوت مبعتش: ' + (e.message || '')); }
+      showVoiceDraft(blob, type, ms);
     };
     rec.start();
     chat.rec = rec; chat.recStart = Date.now();
@@ -1454,10 +1458,25 @@ function reactionsBlock(m) {
   return wrap;
 }
 
-function closeReactions() {
+let reactPushed = false;
+function reactionsOutside(e) {
   const b = document.querySelector('#reactbar');
-  if (b) b.remove();
+  if (b && !b.contains(e.target)) closeReactions();
 }
+function reactionsEsc(e) { if (e.key === 'Escape') closeReactions(); }
+function closeReactions(pop) {
+  const b = document.querySelector('#reactbar');
+  const had = !!b;
+  if (b) b.remove();
+  document.removeEventListener('click', reactionsOutside);
+  document.removeEventListener('keydown', reactionsEsc);
+  if (had && reactPushed && pop !== false) { reactPushed = false; try { history.back(); } catch (e) {} return; }
+  reactPushed = false;
+}
+addEventListener('popstate', () => {
+  reactPushed = false;
+  if (document.querySelector('#reactbar')) closeReactions(false);
+});
 
 function openReactions(id) {
   const m = chat.msgs.get(id);
@@ -1483,7 +1502,18 @@ function openReactions(id) {
     rm.onclick = () => { removeReaction(id); closeReactions(); };
     bar.appendChild(rm);
   }
+  const x = make('button', 'react-close', '✕');
+  x.type = 'button';
+  x.setAttribute('aria-label', 'إغلاق');
+  x.onclick = (ev) => { ev.stopPropagation(); closeReactions(); };
+  bar.appendChild(x);
+  bar.addEventListener('click', (ev) => ev.stopPropagation());
   document.body.appendChild(bar);
+  setTimeout(() => {
+    document.addEventListener('click', reactionsOutside);
+    document.addEventListener('keydown', reactionsEsc);
+  }, 0);
+  try { history.pushState({ reactbar: 1 }, ''); reactPushed = true; } catch (e) { reactPushed = false; }
 }
 
 async function setReaction(id, emoji) {
@@ -1549,11 +1579,13 @@ function openMenu() {
   if (old) { old.remove(); return; }
   const m = make('div', 'chat-menu');
   if (chat.conv) {
-    m.innerHTML = `<button type="button" data-m="clearall" class="danger">مسح الشات للطرفين</button>
+    m.innerHTML = `<button type="button" data-m="bg">لون خلفية الشات</button>
+      <button type="button" data-m="clearall" class="danger">مسح الشات للطرفين</button>
       <button type="button" data-m="clear" class="danger">حذف الشات من عندي</button>
       <button type="button" data-m="close">رجوع لقائمة الناس</button>`;
   } else {
-    m.innerHTML = `<button type="button" data-m="out" class="danger">خروج من الشات</button>
+    m.innerHTML = `<button type="button" data-m="bg">لون خلفية الشات</button>
+      <button type="button" data-m="out" class="danger">خروج من الشات</button>
       <button type="button" data-m="back">رجوع للاختيار</button>`;
   }
   document.body.appendChild(m);
@@ -1562,6 +1594,7 @@ function openMenu() {
     const b = e.target.closest('[data-m]');
     if (!b) return;
     close();
+    if (b.dataset.m === 'bg') bgPicker();
     if (b.dataset.m === 'clearall') clearBothAsk(chat.peer);
     if (b.dataset.m === 'clear') { if (confirm('هيتحذف الشات من عندك إنت بس، وهي هتفضل شايفة نسختها. تمام؟')) await clearMyChat(); }
     if (b.dataset.m === 'close') closeThread();
@@ -1646,8 +1679,129 @@ function clearBothAsk(peer) {
   setTimeout(() => inp.focus(), 60);
 }
 
+/* ---------- مؤشر الكتابة والتسجيل ---------- */
+async function nowTick() {
+  if (!chat.conv || !chat.peer) return;
+  await loadPresence();
+  const st = peerState(chat.peer.id);
+  setHead(chat.peer.name, st.txt, st.on);
+  const pill = $('#nowPill');
+  if (!pill) return;
+  if (st.on && st.typ) { pill.textContent = st.txt; pill.hidden = false; }
+  else pill.hidden = true;
+}
+
+/* ---------- الرسالة الصوتية: اسمعها أو امسحها قبل الإرسال ---------- */
+function clearVoiceDraft(silent) {
+  if (chat.pendingAudio) { try { chat.pendingAudio.pause(); } catch (e) {} }
+  if (chat.pendingURL) { try { URL.revokeObjectURL(chat.pendingURL); } catch (e) {} }
+  chat.pending = null; chat.pendingURL = null; chat.pendingAudio = null;
+  const bar = document.querySelector('#vdraft');
+  if (bar) bar.remove();
+  if (!silent) toast('اتمسحت الرسالة الصوتية');
+}
+
+function showVoiceDraft(blob, type, ms) {
+  clearVoiceDraft(true);
+  chat.pending = { blob, type, ms };
+  const bar = make('div', 'vdraft');
+  bar.id = 'vdraft';
+  bar.innerHTML = `<span class="vd-k">رسالة صوتية · لسه مبعوتتش</span>
+    <div class="vd-row">
+      <button type="button" class="vd-play" id="vdPlay" aria-label="اسمع">▶</button>
+      <span class="vd-t" id="vdTime">0:00 / ${fmt(ms / 1000)}</span>
+      <div class="vd-bar"><i id="vdProg"></i></div>
+      <button type="button" class="vd-del" id="vdDel">حذف</button>
+      <button type="button" class="vd-send" id="vdSend">إرسال</button>
+    </div>`;
+  const composer = document.querySelector('#composer');
+  if (composer && composer.parentNode) composer.parentNode.insertBefore(bar, composer);
+  const play = bar.querySelector('#vdPlay');
+  const time = bar.querySelector('#vdTime');
+  const prog = bar.querySelector('#vdProg');
+  play.onclick = async () => {
+    try {
+      if (!chat.pendingAudio) {
+        chat.pendingURL = URL.createObjectURL(blob);
+        const a = new Audio(chat.pendingURL);
+        a.addEventListener('timeupdate', () => {
+          const p = a.duration ? a.currentTime / a.duration : 0;
+          prog.style.width = (p * 100).toFixed(1) + '%';
+          time.textContent = fmt(a.currentTime) + ' / ' + fmt(ms / 1000);
+        });
+        a.addEventListener('ended', () => { play.textContent = '▶'; prog.style.width = '0'; time.textContent = '0:00 / ' + fmt(ms / 1000); });
+        chat.pendingAudio = a;
+      }
+      if (chat.pendingAudio.paused) { songPause(); await chat.pendingAudio.play(); play.textContent = '❚❚'; }
+      else { chat.pendingAudio.pause(); play.textContent = '▶'; }
+    } catch (e) { toast('الصوت مش راضي يشتغل'); }
+  };
+  bar.querySelector('#vdDel').onclick = () => clearVoiceDraft(false);
+  bar.querySelector('#vdSend').onclick = async () => {
+    const draft = chat.pending;
+    if (!draft || !chat.conv) return;
+    const send = bar.querySelector('#vdSend');
+    send.disabled = true;
+    send.textContent = 'بيبعت…';
+    try {
+      const path = chat.conv + '/' + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())) + '.bin';
+      const bytes = await encBytes(await draft.blob.arrayBuffer());
+      await uploadEncrypted(bytes, path);
+      await insertMsg({ conversation_id: chat.conv, sender: chat.sess.user.id, kind: 'voice', media_path: path, media_mime: draft.type, media_size: bytes.length, duration_ms: draft.ms });
+      clearVoiceDraft(true);
+      toast('اتبعتت الرسالة الصوتية');
+    } catch (e) {
+      send.disabled = false;
+      send.textContent = 'إرسال';
+      toast('الصوت مبعتش: ' + (e.message || ''));
+    }
+  };
+}
+
+/* ---------- لون خلفية الشات ---------- */
+const ST_BG = 'jan9.chat.bg';
+function applyChatBG(root) {
+  const el = root || document.querySelector('#chat');
+  if (!el) return;
+  const v = store.get(ST_BG);
+  if (v) el.style.setProperty('--chatbg', v);
+  else el.style.removeProperty('--chatbg');
+}
+function setChatBG(v) {
+  if (v) store.set(ST_BG, v); else store.del(ST_BG);
+  applyChatBG();
+}
+function bgPicker() {
+  const old = document.querySelector('.sheet-back');
+  if (old) old.remove();
+  const cur = store.get(ST_BG) || '#fdf6ec';
+  const sw = ['#fdf6ec', '#fff2f4', '#f3f6ff', '#f2fff5', '#fff9ec', '#f6f1ff', '#20242b', '#2a1f1a'];
+  const back = make('div', 'sheet-back');
+  back.innerHTML = `<div class="sheet">
+      <h3>لون خلفية الشات</h3>
+      <p>اللون بيتحفظ على الجهاز ده، وبيبان عندك إنت بس.</p>
+      <div class="sw-grid">${sw.map((c) => `<button type="button" class="sw" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('')}</div>
+      <div class="row">
+        <input type="color" id="bgColor" value="${cur}" aria-label="لون مخصص">
+        <button type="button" id="bgReset">الأصلي</button>
+        <button type="button" class="go" id="bgOk">تم</button>
+      </div>
+    </div>`;
+  document.body.appendChild(back);
+  const picker = back.querySelector('#bgColor');
+  back.querySelectorAll('.sw').forEach((b) => {
+    b.onclick = () => { setChatBG(b.dataset.c); picker.value = b.dataset.c; };
+  });
+  picker.addEventListener('input', () => setChatBG(picker.value));
+  back.querySelector('#bgReset').onclick = () => { setChatBG(null); picker.value = '#fdf6ec'; };
+  back.querySelector('#bgOk').onclick = () => back.remove();
+  back.addEventListener('click', (e) => { if (e.target === back) back.remove(); });
+}
+
 function chatPause() {
   stopHeartbeat();
+  clearInterval(chat.presTimer); chat.presTimer = 0;
+  clearVoiceDraft(true);
   clearInterval(chat.timer); chat.timer = 0;
   if (chat.rec) stopRecord(true);
   chat.conv = null; chat.peer = null;
