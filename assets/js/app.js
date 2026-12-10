@@ -1002,7 +1002,7 @@ async function openThread(peer) {
   clearInterval(chat.presTimer);
   chat.presTimer = setInterval(() => { if (!document.hidden) nowTick().catch(() => {}); }, 1500);
   clearInterval(chat.themeTimer);
-  chat.themeTimer = setInterval(() => { if (!document.hidden && chat.conv) loadTheme(); }, 4000);
+  chat.themeTimer = setInterval(() => { if (!document.hidden && chat.conv) loadTheme(); }, 2500);
 }
 
 function closeThread() {
@@ -1801,7 +1801,8 @@ async function loadTheme() {
   if (!chat.conv) return;
   try {
     const t = await rpc('chat_conv_theme', { p_conv: chat.conv });
-    if (t && t !== themeNow) applyTheme(t);
+    const want = t || 'classic';
+    if (want !== themeNow) applyTheme(want);
   } catch (e) {}
 }
 async function setTheme(k) {
