@@ -560,3 +560,52 @@ html[data-theme="night"] .bub.mine .tick { color: rgba(255,255,255,.85); }
 .th.on { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 22%, transparent); }
 .th-dots { display: flex; gap: 4px; }
 .th-dots i { width: 14px; height: 14px; border-radius: 50%; display: block; border: 1px solid rgba(0,0,0,.06); }
+
+/* ================= زر المسح الظاهر في قائمة الناس ================= */
+.people .row-bin {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--red) 38%, var(--line));
+  background: color-mix(in srgb, var(--red) 9%, var(--surface));
+  color: var(--red); cursor: pointer; padding: 0;
+  display: grid; place-items: center;
+}
+.people .row-bin svg { display: block; }
+.people .row-bin:active { transform: scale(.93); }
+
+/* ================= اختيار الخلفية ================= */
+.look-sheet { max-height: 86vh; overflow-y: auto; }
+.look-lab { font-size: 12.5px; color: var(--ink-soft); margin: 10px 0 6px; }
+.bg-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 4px; }
+.bgsw {
+  display: grid; gap: 5px; justify-items: center; padding: 6px 4px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.bgsw i { width: 100%; height: 34px; border-radius: 8px; display: block; border: 1px solid rgba(0,0,0,.14); }
+.bgsw.on { border-color: var(--red); box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 22%, transparent); }
+.bgsw-auto { background: var(--chatbg, linear-gradient(180deg, #fdf6ec, #faeade)); }
+
+/* ================= واجهة داكنة لما الخلفية داكنة ================= */
+html[data-bg-dark="1"] .chat,
+html[data-bg-dark="1"] .chat-menu,
+html[data-bg-dark="1"] .sheet-back,
+html[data-bg-dark="1"] .chat-toast {
+  --card: #101218;
+  --surface: #16181f;
+  --surface-soft: rgba(22,24,31,.95);
+  --ink: #f1ede6;
+  --ink-soft: #b8b2a9;
+  --muted: #90897f;
+  --line: rgba(255,255,255,.14);
+}
+html[data-bg-dark="1"] .chat .bub.peer { background: #1b1e26; border-color: rgba(255,255,255,.10); }
+html[data-bg-dark="1"] .chat .bub.mine {
+  background: color-mix(in srgb, var(--red) 30%, #14161c);
+  border-color: color-mix(in srgb, var(--red) 40%, transparent);
+}
+html[data-bg-dark="1"] .chat .bub .voice .vbar { background: rgba(255,255,255,.18); }
+html[data-bg-dark="1"] .chat .composer.rec { background: #2a1a1c; }
+html[data-bg-dark="1"] .chat .now-pill { background: rgba(241,237,230,.93); color: #14161c; }
+html[data-bg-dark="1"] .chat-toast { background: rgba(241,237,230,.95); color: #14161c; }
+html[data-bg-dark="1"] .chat .people .av { background: color-mix(in srgb, var(--red) 26%, #14161c); color: #f1ede6; }
+html[data-bg-dark="1"] .chat .chat-empty { color: #b8b2a9; }

@@ -770,7 +770,7 @@ async function rpc(fn, args) {
 function chatStart() {
   const root = $('#chat');
   root.innerHTML = chatShell();
-  applyTheme(store.get(ST_THEME) || 'classic', true);
+  { const [tk, bk] = parseLook(store.get(ST_THEME)); applyLook(tk, bk, true); }
   bindChatShell();
   chat.sess = store.get(ST_SESS);
   if (chat.sess && chat.sess.user && chat.sess.user.id) {
@@ -940,9 +940,11 @@ async function peopleView() {
     li.innerHTML = `<span class="av">${escapeHTML((p.name || '?').trim().slice(0, 1))}</span>
       <span class="pn">${escapeHTML(p.name)}</span>
       <span class="pst${st.on ? ' on' : ''}${st.typ ? ' typ' : ''}">${st.on ? '<span class="dot"></span>' : ''}${escapeHTML(st.txt)}</span>
-      <button class="row-more" type="button" aria-label="خيارات">⋮</button>`;
+      <button class="row-more" type="button" aria-label="خيارات">⋮</button>
+      <button class="row-bin" type="button" aria-label="مسح الشات" title="مسح الشات">${BIN_SVG}</button>`;
     li.onclick = () => openThread(p).catch((e) => toast(e.message || 'مش قادر أفتح الشات'));
     li.querySelector('.row-more').onclick = (ev) => { ev.stopPropagation(); personMenu(p, ev.currentTarget); };
+    li.querySelector('.row-bin').onclick = (ev) => { ev.stopPropagation(); clearBothAsk(p); };
     list.appendChild(li);
   });
   body.innerHTML = '';
@@ -1599,12 +1601,12 @@ function openMenu() {
   if (old) { old.remove(); return; }
   const m = make('div', 'chat-menu');
   if (chat.conv) {
-    m.innerHTML = `<button type="button" data-m="bg">الشكل والألوان</button>
+    m.innerHTML = `<button type="button" data-m="bg">الشكل والخلفية</button>
       <button type="button" data-m="clearall" class="danger">مسح الشات للطرفين</button>
       <button type="button" data-m="clear" class="danger">حذف الشات من عندي</button>
       <button type="button" data-m="close">رجوع لقائمة الناس</button>`;
   } else {
-    m.innerHTML = `<button type="button" data-m="bg">الشكل والألوان</button>
+    m.innerHTML = `<button type="button" data-m="bg">الشكل والخلفية</button>
       <button type="button" data-m="out" class="danger">خروج من الشات</button>
       <button type="button" data-m="back">رجوع للاختيار</button>`;
   }
@@ -1778,8 +1780,9 @@ function showVoiceDraft(blob, type, ms) {
   };
 }
 
-/* ---------- شكل الشات: ثيم بيتحفظ على المحادثة وبيبان للطرفين ---------- */
+/* ---------- شكل الشات والخلفية: بيتحفظوا على المحادثة وبيبانوا للطرفين ---------- */
 const ST_THEME = 'jan9.chat.theme';
+const BIN_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 4h5"/><path d="M6.5 7l.9 12.1A2 2 0 0 0 9.4 21h5.2a2 2 0 0 0 2-1.9L17.5 7"/><path d="M10.5 11v6"/><path d="M13.5 11v6"/></svg>';
 const THEMES = [
   { k: 'classic', n: 'كلاسيك', c: ['#fdf6ec', '#c0392b', '#3b2a24'] },
   { k: 'rose', n: 'ورد', c: ['#fff1f4', '#c2334f', '#4a2630'] },
@@ -1789,39 +1792,73 @@ const THEMES = [
   { k: 'sand', n: 'رمل', c: ['#fbf4e6', '#b4802c', '#43301d'] },
   { k: 'night', n: 'ليل', c: ['#15171d', '#e2685a', '#e9e5df'] }
 ];
-let themeNow = '';
-function applyTheme(k, force) {
-  const key = THEMES.some((t) => t.k === k) ? k : 'classic';
-  if (themeNow === key && !force) return;
-  themeNow = key;
-  if (key === 'classic') document.documentElement.removeAttribute('data-theme');
-  else document.documentElement.setAttribute('data-theme', key);
-  try { localStorage.setItem(ST_THEME, key); } catch (e) {}
+/* الخلفيات: لون صريح أو تدرّج أو نقش. الأسود هو الأول، وهو أسود فعلي (مش رمادي غامق). */
+const BGS = [
+  { k: 'black', n: 'أسود', css: '#000', dark: true },
+  { k: 'stars', n: 'نجوم', dark: true,
+    css: '#000 radial-gradient(1.3px 1.3px at 22% 18%, rgba(255,255,255,.80) 50%, transparent 51%), radial-gradient(1.1px 1.1px at 68% 42%, rgba(255,255,255,.55) 50%, transparent 51%), radial-gradient(1.5px 1.5px at 42% 78%, rgba(255,255,255,.65) 50%, transparent 51%), radial-gradient(1.2px 1.2px at 86% 84%, rgba(255,255,255,.45) 50%, transparent 51%), radial-gradient(1.1px 1.1px at 12% 62%, rgba(255,255,255,.40) 50%, transparent 51%)',
+    size: '170px 170px, 230px 230px, 190px 190px, 270px 270px, 210px 210px' },
+  { k: 'midnight', n: 'ليلي', css: 'linear-gradient(180deg,#0b1020 0%,#070a12 100%)', dark: true },
+  { k: 'white', n: 'أبيض', css: '#ffffff' },
+  { k: 'rose', n: 'وردي', css: '#ffe9ee' },
+  { k: 'lavender', n: 'لافندر', css: '#efeaff' },
+  { k: 'mint', n: 'نعناع', css: '#e8f8f0' },
+  { k: 'sky', n: 'سماوي', css: '#e6f3fb' },
+  { k: 'sand', n: 'رمل', css: '#fbf1de' },
+  { k: 'sunset', n: 'غروب', css: 'linear-gradient(180deg,#ffd9c2 0%,#ffe9ee 55%,#f7e6ff 100%)' },
+  { k: 'sea', n: 'بحر', css: 'linear-gradient(180deg,#dff1fb 0%,#eaf6ff 60%,#f7fbff 100%)' },
+  { k: 'paper', n: 'ورق', css: '#fdf6ec repeating-linear-gradient(180deg, rgba(160,120,100,.07) 0 1px, transparent 1px 28px)' },
+  { k: 'grain', n: 'حبيبات', css: '#f6efe6 radial-gradient(rgba(120,90,70,.11) 1px, transparent 1.2px)', size: '6px 6px' }
+];
+let themeNow = '', bgNow = '';
+function parseLook(v) { const parts = String(v || '').split('~'); return [parts[0] || 'classic', parts[1] || '']; }
+function lookValue() { return themeNow + (bgNow ? '~' + bgNow : ''); }
+function applyLook(theme, bg, force) {
+  const tk = THEMES.some((t) => t.k === theme) ? theme : 'classic';
+  const bk = BGS.some((b) => b.k === bg) ? bg : '';
+  if (!force && tk === themeNow && bk === bgNow) return;
+  themeNow = tk; bgNow = bk;
+  const html = document.documentElement;
+  if (tk === 'classic') html.removeAttribute('data-theme'); else html.setAttribute('data-theme', tk);
+  const def = BGS.find((b) => b.k === bk);
+  const el = document.getElementById('chat');
+  if (el) {
+    if (def) { el.style.background = def.css; el.style.backgroundSize = def.size || ''; }
+    else { el.style.removeProperty('background'); el.style.removeProperty('background-size'); }
+  }
+  if (def && def.dark) html.setAttribute('data-bg-dark', '1'); else html.removeAttribute('data-bg-dark');
+  try { localStorage.setItem(ST_THEME, lookValue()); } catch (e) {}
 }
 async function loadTheme() {
   if (!chat.conv) return;
   try {
-    const t = await rpc('chat_conv_theme', { p_conv: chat.conv });
-    const want = t || 'classic';
-    if (want !== themeNow) applyTheme(want);
+    const v = await rpc('chat_conv_theme', { p_conv: chat.conv });
+    const parts = parseLook(v);
+    if (parts[0] !== themeNow || parts[1] !== bgNow) applyLook(parts[0], parts[1]);
   } catch (e) {}
 }
-async function setTheme(k) {
-  applyTheme(k);
+async function saveLook() {
   if (!chat.conv) return;
-  try { await rpc('chat_set_theme', { p_conv: chat.conv, p_theme: k }); }
+  try { await rpc('chat_set_theme', { p_conv: chat.conv, p_theme: lookValue() }); }
   catch (e) { toast('الشكل مش راضي يتحفظ'); }
 }
+function setTheme(k) { applyLook(k, bgNow); saveLook(); }
+function setBG(k) { applyLook(themeNow, k); saveLook(); }
 function themePicker() {
   const old = document.querySelector('.sheet-back');
   if (old) old.remove();
   const back = make('div', 'sheet-back');
-  back.innerHTML = `<div class="sheet">
-      <h3>الشكل والألوان</h3>
-      <p>الشكل بيتحفظ في الشات نفسه، فأي واحد فيكم يغيّره التاني بيشوفه على طول.</p>
+  back.innerHTML = `<div class="sheet look-sheet">
+      <h3>الشكل والخلفية</h3>
+      <p>الاتنين بيتحفظوا في الشات نفسه، فأي واحد فيكم يغيّرهم التاني بيشوفهم على طول.</p>
+      <div class="look-lab">الشكل</div>
       <div class="th-grid">${THEMES.map((t) => `<button type="button" class="th${themeNow === t.k ? ' on' : ''}" data-k="${t.k}">
         <span class="th-dots">${t.c.map((c) => `<i style="background:${c}"></i>`).join('')}</span>
         <span class="th-n">${t.n}</span></button>`).join('')}</div>
+      <div class="look-lab">الخلفية</div>
+      <div class="bg-grid">${BGS.map((b) => `<button type="button" class="bgsw${bgNow === b.k ? ' on' : ''}" data-b="${b.k}" aria-label="${b.n}">
+        <i style="background:${b.css}${b.size ? ';background-size:' + b.size : ''}"></i><span>${b.n}</span></button>`).join('')}<button type="button" class="bgsw${bgNow === '' ? ' on' : ''}" data-b="" aria-label="زي الشكل">
+        <i class="bgsw-auto"></i><span>زي الشكل</span></button></div>
       <div class="row"><button type="button" class="go" id="thOk">تم</button></div>
     </div>`;
   document.body.appendChild(back);
@@ -1830,6 +1867,13 @@ function themePicker() {
       back.querySelectorAll('.th').forEach((x) => x.classList.remove('on'));
       b.classList.add('on');
       setTheme(b.dataset.k);
+    };
+  });
+  back.querySelectorAll('.bgsw').forEach((b) => {
+    b.onclick = () => {
+      back.querySelectorAll('.bgsw').forEach((x) => x.classList.remove('on'));
+      b.classList.add('on');
+      setBG(b.dataset.b);
     };
   });
   back.querySelector('#thOk').onclick = () => back.remove();
