@@ -1893,3 +1893,277 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (chat.sess) stopHeartbeat(); }
   else if (chat.sess && !$('#chat').hidden) { startHeartbeat(); if (chat.conv) { refreshThread(true).catch(() => {}); if (!rt.ws) startRealtime(chat.conv); } }
 });
+
+/* ===================== الإشعارات + الكونسول ===================== */
+const VAPID_PUB = 'BBCSr-VxWdsBR4ouNKfqchuZXHd97GmtqGdlUkaCqR0-AtHJ9FY098ps-SO08-gLgM0PYkc5cL9xbbZL5llKy1E';
+const pushUI = { busy: false, sub: null };
+
+function b64uToU8(s) {
+  const p = '='.repeat((4 - (s.length % 4)) % 4);
+  const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/'));
+  const u = new Uint8Array(b.length);
+  for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+  return u;
+}
+const pushOk = () => ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+
+async function pushReg() {
+  if (!('serviceWorker' in navigator)) return null;
+  try { return await navigator.serviceWorker.register('sw.js'); } catch (e) { return null; }
+}
+async function pushStatus() {
+  if (!pushOk()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  if (Notification.permission === 'default') return 'ask';
+  const reg = await pushReg();
+  if (!reg) return 'unsupported';
+  try { const s = await reg.pushManager.getSubscription(); return s ? 'on' : 'ask'; } catch (e) { return 'ask'; }
+}
+async function pushNotifState(st) {
+  try {
+    await api('chat_notif_state', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: chat.sess.user.id, state: st, platform: navigator.platform || '' }) });
+  } catch (e) {}
+}
+async function pushEnable() {
+  if (!pushOk()) { toast('المتصفح ده مش بيدعم الإشعارات'); return false; }
+  const reg = await pushReg();
+  if (!reg) { toast('مش قادر أجهّز الإشعارات'); return false; }
+  const perm = await Notification.requestPermission();
+  await pushNotifState(perm === 'granted' ? 'allowed' : 'denied');
+  if (perm !== 'granted') { toast('من غير إذن، الإشعارات مش هتوصل'); paintPush(); return false; }
+  let sub = null;
+  try { sub = await reg.pushManager.getSubscription(); } catch (e) {}
+  if (!sub) {
+    try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToU8(VAPID_PUB) }); }
+    catch (e) { toast('الإشعارات مش راضية تشتغل على الجهاز ده'); return false; }
+  }
+  const j = sub.toJSON();
+  try {
+    await api('chat_push_subs?on_conflict=endpoint', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ user_id: chat.sess.user.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, platform: navigator.platform || '', enabled: true }) });
+  } catch (e) { toast('مش قادر أسجّل الجهاز: ' + (e.message || '')); return false; }
+  pushUI.sub = sub;
+  toast('الإشعارات اتفعّلت');
+  paintPush();
+  return true;
+}
+async function pushDisable() {
+  try {
+    const reg = await pushReg();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) {
+      await api('chat_push_subs?endpoint=eq.' + encodeURIComponent(sub.endpoint), { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+      await sub.unsubscribe();
+    }
+    toast('الإشعارات اتقفلت على الجهاز ده');
+  } catch (e) { toast(e.message || 'مش قادر'); }
+  paintPush();
+}
+
+function paintPush() {
+  const b = document.querySelector('#chatBell');
+  if (!b) return;
+  pushStatus().then((st) => {
+    b.dataset.st = st;
+    b.textContent = st === 'denied' ? '🔕' : '🔔';
+    b.title = st === 'on' ? 'الإشعارات شغالة' : (st === 'denied' ? 'الإشعارات مقفولة من المتصفح' : 'فعّل الإشعارات');
+    b.classList.toggle('on', st === 'on');
+  });
+}
+
+function chatHeadExtra() {
+  const head = document.querySelector('.chat-head');
+  if (!head || document.querySelector('#chatBell')) return;
+  const bell = make('button', 'chat-bell', '🔔');
+  bell.id = 'chatBell';
+  bell.type = 'button';
+  bell.onclick = async () => {
+    const st = await pushStatus();
+    if (st === 'on') pushDisable(); else pushEnable();
+  };
+  const cons = make('button', 'chat-console-btn', 'الكونسول');
+  cons.id = 'chatConsole';
+  cons.type = 'button';
+  cons.onclick = openConsole;
+  head.appendChild(bell);
+  head.appendChild(cons);
+  paintPush();
+}
+
+/* ---------- إعادة القفل ---------- */
+function relock() {
+  if (!state.key) return;
+  state.key = null;
+  state.man = null;
+  state.storyBuilt = false;
+  try { chatPause(); } catch (e) {}
+  try { songPause(); } catch (e) {}
+  const choice = $('#choice'); if (choice) choice.classList.remove('active');
+  const chatEl = $('#chat'); if (chatEl) { chatEl.hidden = true; chatEl.innerHTML = ''; }
+  const story = $('#story'); if (story) story.hidden = true;
+  const bar = $('#musicbar'); if (bar) bar.hidden = true;
+  const sw = $('#switchBtn'); if (sw) sw.hidden = true;
+  const lock = $('#lock');
+  if (lock) {
+    lock.style.display = '';
+    lock.classList.remove('out');
+    lock.classList.add('active');
+  }
+  const pw = $('#pw'); if (pw) { pw.value = ''; try { pw.focus(); } catch (e) {} }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') relock(); });
+addEventListener('pagehide', () => relock());
+
+/* ---------- الكونسول ---------- */
+const CONSOLE_CSS = [
+  '.console-wrap{position:fixed;inset:0;background:rgba(20,10,14,.55);z-index:9000;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:18px}',
+  '.console-card{background:#fffaf4;color:#3a2a2a;border-radius:18px;max-width:520px;width:100%;padding:16px;box-shadow:0 18px 50px rgba(0,0,0,.25);font-size:14px}',
+  '.console-card h3{margin:0 0 10px;font-size:16px}',
+  '.console-card label{display:block;margin:10px 0 4px;font-size:12px;color:#8a6b6b}',
+  '.console-card input[type=text],.console-card input[type=password],.console-card select{width:100%;padding:10px;border:1px solid #ecd9cf;border-radius:10px;background:#fff;font:inherit}',
+  '.console-card .row{display:flex;gap:8px;align-items:center;margin-top:10px}',
+  '.console-card .row > *{flex:1}',
+  '.console-card button{border:0;border-radius:10px;padding:10px 12px;font:inherit;cursor:pointer;background:#e9d6cc;color:#4a2f2f}',
+  '.console-card button.primary{background:#c0392b;color:#fff}',
+  '.console-prev{margin-top:14px;border-radius:14px;background:#f3e9df;padding:10px;display:flex;gap:10px;align-items:flex-start}',
+  '.console-prev .ic{width:34px;height:34px;border-radius:8px;background:#c0392b;color:#fff;display:flex;align-items:center;justify-content:center;flex:0 0 34px;overflow:hidden}',
+  '.console-prev .ic img{width:100%;height:100%;object-fit:cover}',
+  '.console-prev .tt{font-weight:700}',
+  '.console-prev .im{margin-top:8px;border-radius:10px;overflow:hidden;max-height:140px}',
+  '.console-prev .im img{width:100%;display:block}',
+  '.console-people{margin-top:12px;border-top:1px dashed #e3cfc3;padding-top:10px}',
+  '.console-people .p{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:13px}',
+  '.console-people .p b{flex:1}',
+  '.tag{font-size:11px;padding:2px 8px;border-radius:999px;background:#eee;color:#666}',
+  '.tag.on{background:#dff5e1;color:#1e7a34}',
+  '.tag.denied{background:#fde2e2;color:#a52121}',
+  '.chat-bell,.chat-console-btn{background:none;border:0;font:inherit;cursor:pointer;color:inherit;opacity:.75;padding:4px 6px}',
+  '.chat-bell.on{opacity:1}',
+  '.chat-console-btn{font-size:12px;opacity:.6}'
+].join('\n');
+
+function consoleStyle() {
+  if (document.querySelector('#consoleStyle')) return;
+  const s = document.createElement('style');
+  s.id = 'consoleStyle';
+  s.textContent = CONSOLE_CSS;
+  document.head.appendChild(s);
+}
+function closeConsole() {
+  const w = document.querySelector('.console-wrap');
+  if (w) w.remove();
+}
+async function openConsole() {
+  consoleStyle();
+  closeConsole();
+  const wrap = make('div', 'console-wrap');
+  const card = make('div', 'console-card');
+  wrap.appendChild(card);
+  wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
+  card.innerHTML = '<h3>الكونسول</h3><div id="consBody"></div>';
+  document.body.appendChild(wrap);
+  const body = card.querySelector('#consBody');
+  body.innerHTML = '<label>PIN (من 1 لـ 4 أرقام)</label><input id="consPin" type="password" inputmode="numeric" maxlength="4" placeholder="••••"><div class="row"><button class="primary" id="consGo">دخول</button><button id="consCancel">إلغاء</button></div><div id="consErr" style="color:#a52121;margin-top:8px;font-size:12px"></div>';
+  body.querySelector('#consCancel').onclick = closeConsole;
+  const go = async () => {
+    const pin = body.querySelector('#consPin').value.trim();
+    const err = body.querySelector('#consErr');
+    err.textContent = '';
+    if (!/^\d{1,4}$/.test(pin)) { err.textContent = 'PIN من 1 لـ 4 أرقام'; return; }
+    try {
+      let r = await rpc('chat_admin_overview', { p_pin: pin });
+      if (!r || !r.ok) {
+        const s = await rpc('chat_admin_set', { p_pin: pin, p_patch: {} });
+        if (s && s.ok) r = await rpc('chat_admin_overview', { p_pin: pin });
+      }
+      if (!r || !r.ok) { err.textContent = 'PIN غلط'; return; }
+      consolePanel(body, pin, r);
+    } catch (e) { err.textContent = String(e.message || e); }
+  };
+  body.querySelector('#consGo').onclick = go;
+  body.querySelector('#consPin').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+}
+async function consolePanel(body, pin, data) {
+  const st = data.settings || {};
+  const people = data.people || [];
+  const tagCls = (s) => (s === 'allowed' ? 'on' : (s === 'denied' ? 'denied' : ''));
+  const tagTxt = (s) => (s === 'allowed' ? 'مفعّلة' : (s === 'denied' ? 'رافضة' : 'مش معروف'));
+  body.innerHTML = [
+    '<label>عنوان الإشعار</label>',
+    '<input id="cTitle" type="text" value="' + escapeHTML(st.notif_title || '') + '">',
+    '<label>نص الإشعار (اختياري)</label>',
+    '<input id="cBody" type="text" value="' + escapeHTML(st.notif_body || '') + '">',
+    '<label>أيقونة (رابط صورة)</label>',
+    '<input id="cIcon" type="text" value="' + escapeHTML(st.notif_icon || '') + '" placeholder="https://...">',
+    '<label>صورة الإشعار (رابط صورة)</label>',
+    '<input id="cImage" type="text" value="' + escapeHTML(st.notif_image || '') + '" placeholder="https://...">',
+    '<div class="row"><label style="margin:0;flex:0 0 auto">الإشعارات شغالة</label><input id="cEnabled" type="checkbox" ' + (st.notif_enabled === false ? '' : 'checked') + ' style="flex:0 0 auto"></div>',
+    '<div class="console-prev"><div class="ic" id="pIcon">' + (st.notif_icon ? '<img src="' + escapeHTML(st.notif_icon) + '">' : '♥') + '</div>',
+    '<div style="flex:1"><div class="tt" id="pTitle">' + escapeHTML(st.notif_title || '') + '</div>',
+    '<div id="pBody">' + escapeHTML(st.notif_body || '') + '</div>',
+    '<div class="im" id="pImg"' + (st.notif_image ? '' : ' hidden') + '>' + (st.notif_image ? '<img src="' + escapeHTML(st.notif_image) + '">' : '') + '</div>',
+    '<div style="font-size:11px;color:#9b8484;margin-top:6px">كده هتظهر على الشاشة</div></div></div>',
+    '<div class="row"><button class="primary" id="cSave">حفظ</button><button id="cClose">قفل</button></div>',
+    '<div class="console-people"><div style="font-size:12px;color:#8a6b6b;margin-bottom:6px">الحسابات والإشعارات</div>',
+    people.map((p) => '<div class="p"><b>' + escapeHTML(p.name || '') + '</b><span class="tag ' + tagCls(p.notif_state) + '">' + tagTxt(p.notif_state) + '</span><span style="font-size:11px;color:#9b8484">' + (p.devices || 0) + ' جهاز</span><button data-msg="' + p.id + '">ابعتله</button></div>').join(''),
+    '</div>',
+    '<div class="console-people"><div style="font-size:12px;color:#8a6b6b;margin-bottom:6px">تغيير باسورد حساب</div>',
+    '<select id="cUser">' + people.map((p) => '<option value="' + p.id + '">' + escapeHTML(p.name || '') + '</option>').join('') + '</select>',
+    '<div class="row"><input id="cNewPw" type="password" placeholder="الباسورد الجديد"><button id="cPwBtn">غيّر</button></div></div>'
+  ].join('');
+
+  const t = body.querySelector('#cTitle'), b2 = body.querySelector('#cBody');
+  const ic = body.querySelector('#cIcon'), im = body.querySelector('#cImage');
+  const paint = () => {
+    body.querySelector('#pTitle').textContent = t.value || 'مبروك لقد ربحت مليون جنيه';
+    body.querySelector('#pBody').textContent = b2.value || '';
+    body.querySelector('#pIcon').innerHTML = ic.value ? '<img src="' + escapeHTML(ic.value) + '">' : '♥';
+    const pimg = body.querySelector('#pImg');
+    if (im.value) { pimg.hidden = false; pimg.innerHTML = '<img src="' + escapeHTML(im.value) + '">'; }
+    else { pimg.hidden = true; pimg.innerHTML = ''; }
+  };
+  [t, b2, ic, im].forEach((el) => el.addEventListener('input', paint));
+
+  body.querySelector('#cClose').onclick = closeConsole;
+  body.querySelector('#cSave').onclick = async () => {
+    const patch = { notif_title: t.value, notif_body: b2.value, notif_icon: ic.value, notif_image: im.value, notif_enabled: body.querySelector('#cEnabled').checked };
+    try {
+      const r = await rpc('chat_admin_set', { p_pin: pin, p_patch: patch });
+      toast(r && r.ok ? 'اتحفظ' : 'مش اتحفظ');
+    } catch (e) { toast(String(e.message || e)); }
+  };
+  body.querySelectorAll('[data-msg]').forEach((btn) => {
+    btn.onclick = async () => {
+      const uid = btn.dataset.msg;
+      const p = people.find((x) => x.id === uid);
+      const ua = (navigator.userAgent || '').toLowerCase();
+      const ios = /iphone|ipad|ipod/.test(ua);
+      const txt = ios
+        ? 'فعّل الإشعارات: الإعدادات > الإشعارات > الموقع ده > اسمح، وبعدها افتح الموقع من الأيقونة على الشاشة.'
+        : 'فعّل الإشعارات من قفل المتصفح > إعدادات الموقع > الإشعارات > اسمح.';
+      try {
+        const cid = chat.conv || await rpc('chat_open', { p_other: uid });
+        await insertMsg({ conversation_id: cid, sender: chat.sess.user.id, kind: 'text', body: await encText(txt) });
+        toast('اتبعتت لـ ' + (p ? p.name : ''));
+      } catch (e) { toast(String(e.message || e)); }
+    };
+  });
+  body.querySelector('#cPwBtn').onclick = async () => {
+    const uid = body.querySelector('#cUser').value;
+    const np = body.querySelector('#cNewPw').value;
+    if (np.length < 6) { toast('الباسورد 6 حروف على الأقل'); return; }
+    try {
+      const r = await rpc('chat_admin_pw', { p_pin: pin, p_user: uid, p_new: np });
+      toast(r && r.ok ? 'الباسورد اتغيّر' : 'مش اتغيّر');
+      if (r && r.ok) body.querySelector('#cNewPw').value = '';
+    } catch (e) { toast(String(e.message || e)); }
+  };
+}
+
+const __chatStart = chatStart;
+chatStart = function () {
+  __chatStart();
+  const tick = setInterval(() => {
+    if (document.querySelector('.chat-head')) { chatHeadExtra(); clearInterval(tick); }
+  }, 200);
+  setTimeout(() => clearInterval(tick), 8000);
+};
